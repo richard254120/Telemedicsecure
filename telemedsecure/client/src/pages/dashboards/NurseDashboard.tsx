@@ -88,10 +88,11 @@ export default function NurseDashboard() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [consData, ptsData, rxData] = await Promise.all([
+      const [consData, ptsData, rxData, recentVitalsData] = await Promise.all([
         apiGet<any[]>(getAuthHeaders, '/consultations', 'Failed to load consultations'),
         apiGet<any[]>(getAuthHeaders, '/consultations/patients', 'Failed to load patients').catch(() => []),
-        apiGet<any[]>(getAuthHeaders, '/prescriptions', 'Failed to load prescriptions').catch(() => [])
+        apiGet<any[]>(getAuthHeaders, '/prescriptions', 'Failed to load prescriptions').catch(() => []),
+        apiGet<any[]>(getAuthHeaders, '/vital-signs/nurse/recent', 'Failed to load recent vitals').catch(() => [])
       ]);
 
       const consList = Array.isArray(consData) ? consData : [];
@@ -99,6 +100,23 @@ export default function NurseDashboard() {
 
       const rxList = Array.isArray(rxData) ? rxData : [];
       setPrescriptions(rxList);
+
+      if (Array.isArray(recentVitalsData) && recentVitalsData.length > 0) {
+        setRecentEntries(
+          recentVitalsData.map((rv: any) => ({
+            id: rv.id,
+            patientName: rv.patientName || 'Assigned Patient',
+            time: new Date(rv.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            bp: rv.vitals ? `${rv.vitals.bpSystolic}/${rv.vitals.bpDiastolic}` : '—',
+            hr: rv.vitals?.heartRate ?? '—',
+            spo2: rv.vitals?.spO2 ?? '—',
+            temp: rv.vitals?.temp ?? '—',
+            flagged: false,
+            flags: [],
+            sentToPatientAt: rv.sentToPatientAt || null,
+          }))
+        );
+      }
 
       const ptsList = Array.isArray(ptsData) ? ptsData : [];
       // Combine direct patient directory with patients found in consultations
@@ -271,14 +289,43 @@ export default function NurseDashboard() {
     }
   };
 
+  const handleSendVitalsToPatient = async (vitalId: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/vital-signs/${vitalId}/send-to-patient`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setRecentEntries(prev =>
+          prev.map(e => (e.id === vitalId ? { ...e, sentToPatientAt: data.sentToPatientAt || new Date().toISOString() } : e))
+        );
+        setSubmissionStatus('Vital signs sent back to the patient portal.');
+        setTimeout(() => setSubmissionStatus(null), 4000);
+      }
+    } catch (e: any) {
+      setSubmissionStatus(`Error: ${e.message}`);
+    }
+  };
+
   const handleSubmitVitals = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmissionStatus('Encrypting with AES-256-GCM envelope encryption...');
+    if (!selectedConsultationId) {
+      setSubmissionStatus('Error: Please select a patient or consultation first.');
+      return;
+    }
+    setSubmissionStatus('Encrypting with AES-256-GCM & sending to patient...');
 
     try {
-      const headers = getAuthHeaders();
+      const headers = { ...getAuthHeaders(), 'Content-Type': 'application/json' };
+      const selectedConsult = consultations.find(c => c.id === selectedConsultationId);
+      const selectedDirectPatient = patients.find(p => p.id === selectedConsultationId);
+      const resolvedPatientId = selectedConsult?.patientId || selectedConsult?.patient?.id || selectedDirectPatient?.id;
+
       const vitalsPayload = {
-        consultationId: selectedConsultationId,
+        consultationId: selectedConsult ? selectedConsult.id : undefined,
+        patientId: resolvedPatientId,
+        sendToPatient: true,
         vitals: {
           bpSystolic: Number(bpSystolic),
           bpDiastolic: Number(bpDiastolic),
@@ -296,10 +343,11 @@ export default function NurseDashboard() {
 
       if (res.ok) {
         const result = await res.json();
-        const selectedConsult = consultations.find(c => c.id === selectedConsultationId);
         const resolvedName = selectedConsult?.patient
           ? `${selectedConsult.patient.firstName} ${selectedConsult.patient.lastName}`
-          : (selectedConsultationId ? `Patient #${selectedConsultationId.substring(0, 6)}` : 'Assigned Patient');
+          : selectedDirectPatient
+            ? `${selectedDirectPatient.firstName} ${selectedDirectPatient.lastName}`
+            : `Patient #${selectedConsultationId.substring(0, 6)}`;
 
         const newEntry = {
           id: result.id || `entry-${Date.now()}`,
@@ -310,11 +358,12 @@ export default function NurseDashboard() {
           spo2: spO2,
           temp: temp,
           flagged: activeFlags.length > 0,
-          flags: activeFlags
+          flags: activeFlags,
+          sentToPatientAt: result.sentToPatientAt || new Date().toISOString(),
         };
         setRecentEntries([newEntry, ...recentEntries]);
-        setSubmissionStatus(`Vitals stored securely. Envelope encrypted with per-record DEK.${activeFlags.length > 0 ? ' Clinical flags registered.' : ''}`);
-        setTimeout(() => setSubmissionStatus(null), 4000);
+        setSubmissionStatus(`Vitals encrypted and sent back to ${resolvedName}. The patient can now choose their preferred doctor and issue an access key.${activeFlags.length > 0 ? ' Clinical flags registered.' : ''}`);
+        setTimeout(() => setSubmissionStatus(null), 5000);
       } else {
         const errData = await res.json().catch(() => ({}));
         setSubmissionStatus(`Error: ${errData.error || 'Failed to submit vitals'}`);
@@ -404,18 +453,23 @@ export default function NurseDashboard() {
                     className="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-sm focus:outline-none focus:border-emerald-500"
                   >
                     <option value="">Select a patient / consultation...</option>
-                    {consultations.length > 0 ? (
-                      consultations.map(c => (
-                        <option key={c.id} value={c.id}>
-                          {c.patient ? `${c.patient.firstName} ${c.patient.lastName}` : (c.patientId ? `Patient #${c.patientId.substring(0, 8)}` : 'Patient')} • {new Date(c.scheduledAt).toLocaleDateString()} (Encounter: #{c.id.substring(0, 8)})
-                        </option>
-                      ))
-                    ) : (
-                      patients.map(p => (
-                        <option key={p.id} value={p.id}>
-                          {p.firstName} {p.lastName} • {p.email} (MRN: #{p.id.substring(0, 8)})
-                        </option>
-                      ))
+                    {consultations.length > 0 && (
+                      <optgroup label="Active Consultations">
+                        {consultations.map(c => (
+                          <option key={c.id} value={c.id}>
+                            {c.patient ? `${c.patient.firstName} ${c.patient.lastName}` : (c.patientId ? `Patient #${c.patientId.substring(0, 8)}` : 'Patient')} • {new Date(c.scheduledAt).toLocaleDateString()} (Encounter: #{c.id.substring(0, 8)})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {patients.length > 0 && (
+                      <optgroup label="All Patients">
+                        {patients.map(p => (
+                          <option key={`pt-${p.id}`} value={p.id}>
+                            {p.firstName} {p.lastName} • {p.email} (MRN: #{p.id.substring(0, 8)})
+                          </option>
+                        ))}
+                      </optgroup>
                     )}
                   </select>
                 </div>
@@ -589,8 +643,8 @@ export default function NurseDashboard() {
                   type="submit"
                   className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs transition shadow-lg shadow-emerald-600/30 flex items-center justify-center space-x-2"
                 >
-                  <Lock className="w-4 h-4" />
-                  <span>Encrypt & Submit Vitals</span>
+                  <Send className="w-4 h-4" />
+                  <span>Encrypt & Send Vitals to Patient</span>
                 </button>
               </form>
             </div>
@@ -620,13 +674,27 @@ export default function NurseDashboard() {
                       <div>Temp: <span className="font-mono font-semibold text-white">{entry.temp}°C</span></div>
                     </div>
 
-                    {entry.flagged && (
-                      <div className="pt-1">
+                    <div className="pt-1 flex flex-wrap items-center gap-2">
+                      {entry.sentToPatientAt ? (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                          Sent to Patient
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleSendVitalsToPatient(entry.id)}
+                          className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition flex items-center gap-1"
+                        >
+                          <Send className="w-3 h-3" />
+                          <span>Send to Patient</span>
+                        </button>
+                      )}
+                      {entry.flagged && (
                         <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">
                           Clinical Flag Triggered
                         </span>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>

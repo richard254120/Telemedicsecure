@@ -90,7 +90,11 @@ export default function DoctorDashboard() {
   const { user, getAuthHeaders, logout } = useAuth();
 
   // Navigation tab
-  const [activeTab, setActiveTab] = useState<'overview' | 'patient-hub' | 'schedule' | 'eprescribe' | 'vitals' | 'records' | 'diagnostics' | 'shared'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'patient-hub' | 'schedule' | 'eprescribe' | 'vitals' | 'records' | 'diagnostics' | 'shared'>(() => {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t === 'overview' || t === 'patient-hub' || t === 'schedule' || t === 'eprescribe' || t === 'vitals' || t === 'records' || t === 'diagnostics' || t === 'shared') return t;
+    return 'overview';
+  });
 
   // Main clinical data
   const [patients, setPatients] = useState<PatientSummary[]>([]);
@@ -111,6 +115,7 @@ export default function DoctorDashboard() {
 
   // Shared-with-me access grants, key redemption, and per-patient care team
   const [sharedGrants, setSharedGrants] = useState<any[]>([]);
+  const [sharedVitals, setSharedVitals] = useState<any[]>([]);
   const [redeemCode, setRedeemCode] = useState('');
   const [redeemBusy, setRedeemBusy] = useState(false);
   const [careTeam, setCareTeam] = useState<any[]>([]);
@@ -534,7 +539,7 @@ export default function DoctorDashboard() {
     if (!silent) setLoading(true);
     if (!silent) setActionError(null);
     try {
-      const [ptsRes, consRes, rxRes, flagsRes, recsRes, labRes, radRes, sharedRes, notifRes] = await Promise.all([
+      const [ptsRes, consRes, rxRes, flagsRes, recsRes, labRes, radRes, sharedRes, sharedVitalsRes, notifRes] = await Promise.all([
         apiGet<any[]>(getAuthHeaders, '/consultations/patients', 'Failed to load patients'),
         apiGet<any[]>(getAuthHeaders, '/consultations', 'Failed to load consultations'),
         apiGet<any[]>(getAuthHeaders, '/prescriptions', 'Failed to load prescriptions'),
@@ -543,6 +548,7 @@ export default function DoctorDashboard() {
         apiGet<any[]>(getAuthHeaders, '/stations/lab/orders', 'Failed to load lab orders').catch(() => []),
         apiGet<any[]>(getAuthHeaders, '/stations/radiology/studies', 'Failed to load radiology studies').catch(() => []),
         apiGet<any[]>(getAuthHeaders, '/access/shared-with-me', 'Failed to load shared grants').catch(() => []),
+        apiGet<any[]>(getAuthHeaders, '/vital-signs/doctor/shared', 'Failed to load shared vitals').catch(() => []),
         apiGet<{ items: any[]; unreadCount: number }>(getAuthHeaders, '/notifications?unread=true&limit=1', 'Failed to load notifications').catch(() => ({ items: [], unreadCount: 0 }))
       ]);
 
@@ -591,6 +597,7 @@ export default function DoctorDashboard() {
       setLabOrders(Array.isArray(labRes) ? labRes : []);
       setRadiologyOrders(Array.isArray(radRes) ? radRes : []);
       setSharedGrants(Array.isArray(sharedRes) ? sharedRes : []);
+      setSharedVitals(Array.isArray(sharedVitalsRes) ? sharedVitalsRes : []);
       setUnreadNotifCount(typeof notifRes?.unreadCount === 'number' ? notifRes.unreadCount : 0);
 
       // Auto-select first patient if none selected or currently selected is not in list
@@ -2024,14 +2031,120 @@ export default function DoctorDashboard() {
         {/* TAB 4: PATIENT VITALS & CLINICAL FLAGS                         */}
         {/* ============================================================== */}
         {activeTab === 'vitals' && (
-          <div className="space-y-4 animate-fadeIn">
+          <div className="space-y-6 animate-fadeIn">
             <div>
               <h2 className="text-lg font-bold text-white flex items-center space-x-2">
                 <HeartPulse className="w-5 h-5 text-red-400" />
                 <span>Patient Vitals Telemetry & Triage Alert Queue</span>
               </h2>
-              <p className="text-xs text-slate-400">Real-time physiological telemetry captured and AES-256 envelope-sealed by clinical nursing staff.</p>
+              <p className="text-xs text-slate-400">
+                Patient-shared vital signs remain cryptographically locked until you enter the access key given to you by the patient.
+              </p>
             </div>
+
+            {/* Key Entry & Patient-Shared Vitals */}
+            <Panel
+              title="Unlock Patient-Shared Vital Signs"
+              icon={KeyRound}
+              description="Enter the one-time key shared with you by the patient to decrypt and view their vital signs."
+            >
+              <div className="flex flex-col sm:flex-row items-end gap-3">
+                <Field label="Patient Access Key" className="flex-1">
+                  <input
+                    value={redeemCode}
+                    onChange={(e) => setRedeemCode(e.target.value)}
+                    placeholder="XXXX-XXXX-XXXX"
+                    className={`${INPUT_CLASS} font-mono uppercase`}
+                  />
+                </Field>
+                <Button variant="primary" icon={ShieldCheck} onClick={handleRedeemKey} busy={redeemBusy} disabled={!redeemCode.trim()}>
+                  Unlock Vitals
+                </Button>
+              </div>
+            </Panel>
+
+            <Panel
+              title="Vital Signs Shared With You"
+              icon={HeartPulse}
+              description="Patients who chose you as their preferred doctor. Vital signs unlock only after key redemption."
+            >
+              {sharedVitals.length === 0 ? (
+                <EmptyState
+                  icon={Lock}
+                  title="No patient-shared vital signs yet"
+                  description="When a patient sends their vital signs to you and provides an access key, they will appear here."
+                />
+              ) : (
+                <div className="grid gap-4">
+                  {sharedVitals.map((entry) => (
+                    <div
+                      key={entry.grantId}
+                      className={`p-5 rounded-2xl border space-y-3 ${
+                        entry.unlocked
+                          ? 'bg-slate-900/80 border-emerald-500/30'
+                          : 'bg-slate-900/60 border-amber-500/30'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-bold text-white">
+                            {entry.patient?.firstName} {entry.patient?.lastName}
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            {entry.purpose || 'Vital signs shared by patient'} · Expires {new Date(entry.expiresAt).toLocaleString()}
+                          </p>
+                        </div>
+                        <Badge tone={entry.unlocked ? 'success' : 'warning'}>
+                          {entry.unlocked ? 'UNLOCKED' : 'LOCKED • KEY REQUIRED'}
+                        </Badge>
+                      </div>
+
+                      {!entry.unlocked ? (
+                        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center gap-3 text-xs text-amber-200">
+                          <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                          <span>
+                            These vital signs are locked. Ask the patient for their access key and enter it above to unlock.
+                          </span>
+                        </div>
+                      ) : entry.vitals.length === 0 ? (
+                        <p className="text-xs text-slate-400">Key redeemed, but no vital sign records have been sent by the nurse yet.</p>
+                      ) : (
+                        <div className="grid gap-3">
+                          {entry.vitals.map((v: any) => (
+                            <div key={v.id} className="p-3.5 rounded-xl bg-slate-800/70 border border-slate-700/60 space-y-2">
+                              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                                <span>
+                                  Captured by: {v.capturedBy ? `${v.capturedBy.firstName} ${v.capturedBy.lastName}` : 'Clinical Nurse'}
+                                </span>
+                                <span className="font-mono">{new Date(v.sentToPatientAt || v.createdAt).toLocaleString()}</span>
+                              </div>
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                                <div className="p-2 rounded-lg bg-slate-900/70">
+                                  <span className="text-[10px] text-slate-400 block">BP</span>
+                                  <span className="font-mono font-bold text-white">{v.vitals?.bpSystolic}/{v.vitals?.bpDiastolic} mmHg</span>
+                                </div>
+                                <div className="p-2 rounded-lg bg-slate-900/70">
+                                  <span className="text-[10px] text-slate-400 block">Heart Rate</span>
+                                  <span className="font-mono font-bold text-white">{v.vitals?.heartRate} bpm</span>
+                                </div>
+                                <div className="p-2 rounded-lg bg-slate-900/70">
+                                  <span className="text-[10px] text-slate-400 block">SpO₂</span>
+                                  <span className="font-mono font-bold text-white">{v.vitals?.spO2}%</span>
+                                </div>
+                                <div className="p-2 rounded-lg bg-slate-900/70">
+                                  <span className="text-[10px] text-slate-400 block">Temp</span>
+                                  <span className="font-mono font-bold text-white">{v.vitals?.temp}°C</span>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Panel>
 
             <div className="grid gap-3">
               {clinicalFlags.length === 0 ? (

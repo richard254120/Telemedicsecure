@@ -84,8 +84,9 @@ router.get('/grantees', requireRole([Role.PATIENT]), async (req: Request, res: R
 router.post('/grants', requireRole([Role.PATIENT]), async (req: Request, res: Response) => {
   try {
     const user = (req as any).user;
-    const { granteeId: rawGranteeId, doctorId, ttl = '24h', purpose } = req.body;
+    const { granteeId: rawGranteeId, doctorId, ttl = '24h', purpose, scope: rawScope } = req.body;
     const granteeId = rawGranteeId || doctorId;
+    const scope = rawScope === 'VITALS_READ' ? 'VITALS_READ' : 'RECORDS_READ';
 
     if (!granteeId) return res.status(400).json({ error: 'granteeId is required' });
     if (!TTL_MS[ttl]) return res.status(400).json({ error: 'ttl must be one of 15m, 1h, 4h, 24h, 72h, 7d' });
@@ -106,7 +107,7 @@ router.post('/grants', requireRole([Role.PATIENT]), async (req: Request, res: Re
         granteeId: grantee.id,
         granteeRole: grantee.role,
         tokenHash,
-        scope: 'RECORDS_READ',
+        scope,
         purpose: purpose || null,
         expiresAt,
         status: AccessGrantStatus.ACTIVE,
@@ -114,7 +115,7 @@ router.post('/grants', requireRole([Role.PATIENT]), async (req: Request, res: Re
     });
 
     await createChainedAuditEvent({
-      action: 'ACCESS_GRANT_ISSUED',
+      action: scope === 'VITALS_READ' ? 'VITALS_SHARED_KEY_ISSUED' : 'ACCESS_GRANT_ISSUED',
       resource: `AccessGrant:${grant.id}`,
       userId: user.id,
       ipAddress: req.ip || 'unknown',
@@ -124,9 +125,11 @@ router.post('/grants', requireRole([Role.PATIENT]), async (req: Request, res: Re
     await notify({
       userId: grantee.id,
       type: NotificationType.ACCESS_GRANTED,
-      title: 'New access key issued to you',
-      body: `${user.firstName} ${user.lastName} issued you a time-limited access key${purpose ? ` for "${purpose}"` : ''}. Redeem it from your dashboard.`,
-      link: `/dashboard?tab=shared`,
+      title: scope === 'VITALS_READ' ? 'Patient sent vital signs (Key required)' : 'New access key issued to you',
+      body: scope === 'VITALS_READ'
+        ? `${user.firstName} ${user.lastName} selected you as their preferred doctor and sent their vital signs${purpose ? ` ("${purpose}")` : ''}. Ask the patient for their access key to unlock and view them.`
+        : `${user.firstName} ${user.lastName} issued you a time-limited access key${purpose ? ` for "${purpose}"` : ''}. Redeem it from your dashboard.`,
+      link: scope === 'VITALS_READ' ? `/doctor?tab=vitals` : `/dashboard?tab=shared`,
     });
 
     // Code is shown once here; it cannot be retrieved later.

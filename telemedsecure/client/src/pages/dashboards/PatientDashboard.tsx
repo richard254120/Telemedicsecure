@@ -34,7 +34,9 @@ import {
   Users,
   ShieldAlert,
   Ban,
-  Flame
+  Flame,
+  HeartPulse,
+  Activity
 } from 'lucide-react';
 import { PrescriptionDocumentModal } from '../../components/PrescriptionDocumentModal';
 import { TwoFactorSetupModal } from '../../components/TwoFactorSetupModal';
@@ -50,10 +52,15 @@ import NotificationBell from '../../dashboard-shell/NotificationBell';
 export default function PatientDashboard() {
   const navigate = useNavigate();
   const { user, getAuthHeaders, logout } = useAuth();
-  const [activeTab, setActiveTab] = useState<'appointments' | 'records' | 'prescriptions' | 'consent' | 'billing' | 'access'>('appointments');
+  const [activeTab, setActiveTab] = useState<'appointments' | 'vitals' | 'records' | 'prescriptions' | 'consent' | 'billing' | 'access'>(() => {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t === 'vitals' || t === 'records' || t === 'prescriptions' || t === 'consent' || t === 'billing' || t === 'access') return t;
+    return 'appointments';
+  });
 
   // State
   const [appointments, setAppointments] = useState<any[]>([]);
+  const [myVitals, setMyVitals] = useState<any[]>([]);
   const [records, setRecords] = useState<any[]>([]);
   const [prescriptions, setPrescriptions] = useState<any[]>([]);
   const [consents, setConsents] = useState<any[]>([]);
@@ -74,6 +81,13 @@ export default function PatientDashboard() {
   const [issuePurpose, setIssuePurpose] = useState('');
   const [issuedCode, setIssuedCode] = useState<string | null>(null);
   const [teamClinicianId, setTeamClinicianId] = useState('');
+
+  // Share vital signs with preferred doctor state
+  const [vitalsDoctorId, setVitalsDoctorId] = useState('');
+  const [vitalsTtl, setVitalsTtl] = useState<'15m' | '1h' | '4h' | '24h' | '72h' | '7d'>('24h');
+  const [vitalsShareCode, setVitalsShareCode] = useState<string | null>(null);
+  const [vitalsShareDoctorName, setVitalsShareDoctorName] = useState<string | null>(null);
+  const [vitalsShareBusy, setVitalsShareBusy] = useState(false);
 
   // Booking self-cancel state
   const [cancelTarget, setCancelTarget] = useState<any | null>(null);
@@ -150,6 +164,37 @@ export default function PatientDashboard() {
       setGrantees(Array.isArray(granteesRes) ? granteesRes : []);
     } catch (e) {
       console.error('Failed to load care & access data', e);
+    }
+  };
+
+  const handleShareVitalsWithDoctor = async () => {
+    const targetDocId = vitalsDoctorId || doctorsList[0]?.id || '';
+    if (!targetDocId) {
+      setActionMessage('Please choose your preferred doctor first.');
+      return;
+    }
+    setVitalsShareBusy(true);
+    try {
+      const data = await apiPost<{ code: string; grantee?: any }>(
+        getAuthHeaders,
+        '/access/grants',
+        {
+          granteeId: targetDocId,
+          ttl: vitalsTtl,
+          scope: 'VITALS_READ',
+          purpose: 'Vital signs shared with preferred doctor',
+        },
+        'Failed to share vital signs with doctor'
+      );
+      setVitalsShareCode(data.code);
+      const doc = data.grantee || doctorsList.find(d => d.id === targetDocId);
+      setVitalsShareDoctorName(doc ? `Dr. ${doc.firstName} ${doc.lastName}` : 'Selected Doctor');
+      setActionMessage('Vital signs sent to your preferred doctor. Give them the generated key so they can unlock and view them.');
+      fetchCareAccess();
+    } catch (e) {
+      setActionMessage(errorMessage(e, 'Failed to share vital signs with doctor'));
+    } finally {
+      setVitalsShareBusy(false);
     }
   };
 
@@ -257,12 +302,13 @@ export default function PatientDashboard() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [appRes, recRes, rxRes, conRes, invRes] = await Promise.all([
+      const [appRes, recRes, rxRes, conRes, invRes, vitalsRes] = await Promise.all([
         apiGet<any[]>(getAuthHeaders, '/consultations', 'Failed to load appointments'),
         apiGet<any[]>(getAuthHeaders, '/medical-records', 'Failed to load records'),
         apiGet<any[]>(getAuthHeaders, '/prescriptions', 'Failed to load prescriptions'),
         apiGet<any[]>(getAuthHeaders, '/gdpr/consent', 'Failed to load consent settings'),
-        apiGet<any[]>(getAuthHeaders, '/billing/invoices', 'Failed to load invoices')
+        apiGet<any[]>(getAuthHeaders, '/billing/invoices', 'Failed to load invoices'),
+        apiGet<any[]>(getAuthHeaders, '/vital-signs/my-vitals', 'Failed to load vital signs').catch(() => [])
       ]);
 
       setAppointments(Array.isArray(appRes) ? appRes : []);
@@ -270,6 +316,7 @@ export default function PatientDashboard() {
       setPrescriptions(Array.isArray(rxRes) ? rxRes : []);
       setConsents(Array.isArray(conRes) ? conRes : []);
       setPatientInvoices(Array.isArray(invRes) ? invRes : []);
+      setMyVitals(Array.isArray(vitalsRes) ? vitalsRes : []);
     } catch (e) {
       console.error('Error loading patient dashboard data', e);
       setLoadError(errorMessage(e, 'Unable to load your health record'));
@@ -417,6 +464,7 @@ export default function PatientDashboard() {
 
   const patientTabs: NavTab[] = [
     { id: 'appointments', label: 'Appointments', caption: 'Your telemedicine visits', group: 'Patient Portal', icon: Calendar },
+    { id: 'vitals', label: 'Vital Signs', caption: 'Nurse vitals & doctor key sharing', group: 'Patient Portal', icon: HeartPulse },
     { id: 'records', label: 'Medical Records', caption: 'Encrypted health record', group: 'Patient Portal', icon: FileText },
     { id: 'prescriptions', label: 'Prescriptions', caption: 'Signed e-prescriptions', group: 'Patient Portal', icon: Pill },
     { id: 'billing', label: 'Billing & Copays', caption: 'Invoices & statements', group: 'Patient Portal', icon: CreditCard },
@@ -426,6 +474,7 @@ export default function PatientDashboard() {
   const nav: NavGroup[] = [{ name: 'Patient Portal', tabs: patientTabs }, VERIFICATION_GROUP];
   const counts: Record<string, CountChip> = {
     appointments: { value: appointments.length, status: 'success' },
+    vitals: { value: myVitals.length, status: 'success' },
     records: { value: records.length, status: 'success' },
     prescriptions: { value: prescriptions.length, status: 'success' },
     billing: { value: patientInvoices.filter(i => i.status === 'PENDING').length, status: 'success' },
@@ -573,6 +622,197 @@ export default function PatientDashboard() {
                   );
                 })}
               </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab: Vital Signs (received from Nurse -> choose preferred doctor & issue key) */}
+        {activeTab === 'vitals' && (
+          <div className="space-y-6">
+            <div>
+              <h2 className="text-lg font-bold text-white flex items-center space-x-2">
+                <HeartPulse className="w-5 h-5 text-emerald-400" />
+                <span>Your Vital Signs & Preferred Doctor Sharing</span>
+              </h2>
+              <p className="text-xs text-slate-400">
+                View vital signs captured by your nurse, choose your preferred doctor to send them to, and issue the private key required for the doctor to unlock them.
+              </p>
+            </div>
+
+            {/* Choose Preferred Doctor & Send Vitals */}
+            <Panel
+              title="Send Vital Signs to Your Preferred Doctor"
+              icon={Send}
+              description="Select the doctor who should receive your vital signs. They will only be able to view them after you give them the generated access key."
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <Field label="Preferred Doctor" className="sm:col-span-2">
+                  <select
+                    value={vitalsDoctorId || doctorsList[0]?.id || ''}
+                    onChange={(e) => setVitalsDoctorId(e.target.value)}
+                    className={INPUT_CLASS}
+                  >
+                    <option value="">Choose a doctor...</option>
+                    {(doctorsList.length > 0 ? doctorsList : grantees.filter(g => g.role === 'DOCTOR')).map((doc) => (
+                      <option key={doc.id} value={doc.id}>
+                        Dr. {doc.firstName} {doc.lastName}{doc.specialty ? ` — ${doc.specialty}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Key Validity Window">
+                  <select
+                    value={vitalsTtl}
+                    onChange={(e) => setVitalsTtl(e.target.value as any)}
+                    className={INPUT_CLASS}
+                  >
+                    <option value="15m">15 minutes</option>
+                    <option value="1h">1 hour</option>
+                    <option value="4h">4 hours</option>
+                    <option value="24h">24 hours</option>
+                    <option value="72h">72 hours</option>
+                    <option value="7d">7 days</option>
+                  </select>
+                </Field>
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <Button
+                  variant="primary"
+                  icon={KeyRound}
+                  onClick={handleShareVitalsWithDoctor}
+                  busy={vitalsShareBusy}
+                  disabled={myVitals.length === 0 || !(vitalsDoctorId || doctorsList[0]?.id)}
+                >
+                  Send Vitals & Generate Key
+                </Button>
+                {myVitals.length === 0 && (
+                  <span className="text-xs text-amber-400">
+                    Waiting for your nurse to capture and send vital signs to your portal.
+                  </span>
+                )}
+              </div>
+
+              {vitalsShareCode && (
+                <div className="mt-4 p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-emerald-300 uppercase tracking-wider">
+                      Access Key for {vitalsShareDoctorName || 'Selected Doctor'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setVitalsShareCode(null)}
+                      className="text-xs text-slate-400 hover:text-white"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                  <SecretField
+                    label="Share this one-time key with your doctor"
+                    value={vitalsShareCode}
+                  />
+                  <p className="text-[11px] text-slate-300">
+                    Give this key directly to your doctor. Your vital signs remain locked on their dashboard until they enter this key.
+                  </p>
+                </div>
+              )}
+            </Panel>
+
+            {/* Received Vital Signs */}
+            <Panel
+              title="Vital Signs Received from Nurse"
+              icon={Activity}
+              description="AES-256-GCM encrypted vital sign measurements sent to your portal."
+            >
+              {myVitals.length === 0 ? (
+                <EmptyState
+                  icon={HeartPulse}
+                  title="No vital signs received yet"
+                  description="Once a nurse captures your vital signs and sends them back to you, they will appear here."
+                />
+              ) : (
+                <div className="grid gap-3">
+                  {myVitals.map((item) => (
+                    <div
+                      key={item.id}
+                      className="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Badge tone="success">Received from Nurse</Badge>
+                          <span className="text-xs text-slate-300 font-semibold">
+                            {item.capturedBy ? `${item.capturedBy.firstName} ${item.capturedBy.lastName}` : 'Clinical Nurse'}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-slate-400 font-mono">
+                          {new Date(item.sentToPatientAt || item.createdAt).toLocaleString()}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div className="p-3 rounded-xl bg-slate-800/70 border border-slate-700/60">
+                          <span className="text-[10px] text-slate-400 uppercase block">Blood Pressure</span>
+                          <span className="text-sm font-bold font-mono text-white">
+                            {item.vitals?.bpSystolic}/{item.vitals?.bpDiastolic} mmHg
+                          </span>
+                        </div>
+                        <div className="p-3 rounded-xl bg-slate-800/70 border border-slate-700/60">
+                          <span className="text-[10px] text-slate-400 uppercase block">Heart Rate</span>
+                          <span className="text-sm font-bold font-mono text-white">
+                            {item.vitals?.heartRate} bpm
+                          </span>
+                        </div>
+                        <div className="p-3 rounded-xl bg-slate-800/70 border border-slate-700/60">
+                          <span className="text-[10px] text-slate-400 uppercase block">SpO₂</span>
+                          <span className="text-sm font-bold font-mono text-white">
+                            {item.vitals?.spO2}%
+                          </span>
+                        </div>
+                        <div className="p-3 rounded-xl bg-slate-800/70 border border-slate-700/60">
+                          <span className="text-[10px] text-slate-400 uppercase block">Temperature</span>
+                          <span className="text-sm font-bold font-mono text-white">
+                            {item.vitals?.temp}°C
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Panel>
+
+            {/* Doctors With Shared Vitals Keys */}
+            {grants.filter(g => g.scope === 'VITALS_READ').length > 0 && (
+              <Panel
+                title="Doctors You Shared Vital Signs With"
+                icon={KeyRound}
+                description="Track whether your chosen doctor has redeemed the key, or revoke access at any time."
+              >
+                <div className="grid gap-2">
+                  {grants.filter(g => g.scope === 'VITALS_READ').map((g) => (
+                    <div key={g.id} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-white truncate">
+                          Dr. {g.grantee?.firstName} {g.grantee?.lastName}
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          {g.redeemed ? 'Key redeemed — doctor can view vitals' : 'Awaiting key — doctor cannot view vitals yet'} · Expires {new Date(g.expiresAt).toLocaleString()}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Badge tone={g.effectiveStatus === 'ACTIVE' ? (g.redeemed ? 'success' : 'warning') : 'danger'}>
+                          {g.effectiveStatus === 'ACTIVE' ? (g.redeemed ? 'UNLOCKED' : 'AWAITING KEY') : g.effectiveStatus}
+                        </Badge>
+                        {g.effectiveStatus === 'ACTIVE' && (
+                          <Button variant="danger" icon={Flame} onClick={() => handleBurnGrant(g.id)} busy={accessBusy}>
+                            Burn Key
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Panel>
             )}
           </div>
         )}

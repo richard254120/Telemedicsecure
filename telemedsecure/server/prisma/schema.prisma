@@ -129,6 +129,8 @@ model User {
   notifications        Notification[]
   patientAccessEvents  PatientAccessEvent[]   @relation("PatientAccessLog")
   viewerAccessEvents   PatientAccessEvent[]   @relation("ViewerAccessLog")
+  patientVitalSigns    VitalSign[]            @relation("PatientVitalSigns")
+  capturedVitalSigns   VitalSign[]            @relation("CapturedVitalSigns")
 }
 
 model StaffInvitation {
@@ -206,8 +208,10 @@ model MedicalRecord {
 }
 
 model VitalSign {
-  id             String @id @default(uuid())
-  consultationId String
+  id              String    @id @default(uuid())
+  consultationId  String?
+  patientId       String?
+  capturedById    String?
 
   // Encrypted vitals
   encryptedVitals String
@@ -217,9 +221,14 @@ model VitalSign {
   dekIv           String
   dekAuthTag      String
 
-  createdAt DateTime @default(now())
+  sentToPatientAt DateTime?
+  createdAt       DateTime  @default(now())
 
-  consultation Consultation @relation(fields: [consultationId], references: [id])
+  consultation Consultation? @relation(fields: [consultationId], references: [id])
+  patient      User?         @relation("PatientVitalSigns", fields: [patientId], references: [id])
+  capturedBy   User?         @relation("CapturedVitalSigns", fields: [capturedById], references: [id])
+
+  @@index([patientId, createdAt])
 }
 
 enum PrescriptionStatus {
