@@ -187,8 +187,9 @@ export default function PharmacyWorkbench() {
     setActionError(null);
     try {
       const res = await fetch(`${API_BASE}/prescriptions/${dispenseTarget.id}/dispense`, {
-        method: 'PATCH',
-        headers: getAuthHeaders(),
+        method: 'POST',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));

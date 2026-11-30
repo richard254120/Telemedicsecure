@@ -670,11 +670,11 @@ router.post('/', requireRole([Role.DOCTOR]), async (req: Request, res: Response)
 // ==========================================
 // 6. DISPENSE PRESCRIPTION (Pharmacist/Doctor/Nurse)
 // ==========================================
-router.post('/:id/dispense', requireRole([Role.DOCTOR, Role.NURSE, Role.PHARMACIST]), async (req: Request, res: Response) => {
+const dispensePrescriptionHandler = async (req: Request, res: Response) => {
   try {
     const prescriptionId = String(req.params.id);
     const user = (req as any).user;
-    const { pharmacyNotes } = req.body;
+    const { pharmacyNotes } = req.body || {};
 
     const prescription = await prisma.prescription.findUnique({
       where: { id: prescriptionId }
@@ -731,7 +731,10 @@ router.post('/:id/dispense', requireRole([Role.DOCTOR, Role.NURSE, Role.PHARMACI
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to dispense prescription', details: err.message });
   }
-});
+};
+
+router.post('/:id/dispense', requireRole([Role.DOCTOR, Role.NURSE, Role.PHARMACIST]), dispensePrescriptionHandler);
+router.patch('/:id/dispense', requireRole([Role.DOCTOR, Role.NURSE, Role.PHARMACIST]), dispensePrescriptionHandler);
 
 // ==========================================
 // 7. REVOKE PRESCRIPTION (Doctor only)
