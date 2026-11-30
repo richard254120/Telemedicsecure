@@ -1008,8 +1008,118 @@ export default function PatientDashboard() {
                   title="No process stages recorded yet"
                   description="Your end-to-end clinical audit trail will populate automatically as your vitals are captured, shared, prescribed, and dispensed."
                 />
-              ) : (
-                <div className="space-y-5">
+              ) : (() => {
+                const totalStages = auditTrail.stages.length || 5;
+                const completedCount = auditTrail.stages.filter((s: any) => s.status === 'COMPLETED').length;
+                const inProgressStage = auditTrail.stages.find((s: any) => s.status === 'IN_PROGRESS');
+                const progressPct = Math.round((completedCount / totalStages) * 100);
+                const radius = 44;
+                const circumference = 2 * Math.PI * radius;
+                const strokeDashoffset = circumference - (progressPct / 100) * circumference;
+
+                return (
+                <div className="space-y-6">
+                  {/* Professional Circular Progress Overview */}
+                  <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col md:flex-row items-center gap-6">
+                    {/* Circular Progress Ring */}
+                    <div className="relative w-28 h-28 shrink-0 flex items-center justify-center">
+                      <svg className="w-28 h-28 -rotate-90" viewBox="0 0 104 104" aria-label={`Process progress ${progressPct}%`}>
+                        <defs>
+                          <linearGradient id="auditProgressGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stopColor="#10b981" />
+                            <stop offset="100%" stopColor="#06b6d4" />
+                          </linearGradient>
+                        </defs>
+                        <circle
+                          cx="52"
+                          cy="52"
+                          r={radius}
+                          fill="none"
+                          stroke="rgba(51,65,85,0.55)"
+                          strokeWidth="8"
+                        />
+                        <circle
+                          cx="52"
+                          cy="52"
+                          r={radius}
+                          fill="none"
+                          stroke="url(#auditProgressGrad)"
+                          strokeWidth="8"
+                          strokeLinecap="round"
+                          strokeDasharray={circumference}
+                          strokeDashoffset={strokeDashoffset}
+                          className="transition-all duration-700 ease-out"
+                        />
+                      </svg>
+                      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                        <span className="text-xl font-black font-mono text-white leading-none">{progressPct}%</span>
+                        <span className="text-[10px] font-semibold text-slate-400 mt-1">{completedCount}/{totalStages} Stages</span>
+                      </div>
+                    </div>
+
+                    {/* Stage Summary & Connected Circular Stepper */}
+                    <div className="flex-1 w-full space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-bold text-white">
+                            {completedCount === totalStages
+                              ? 'Complete Care & Dispensing Journey Verified'
+                              : inProgressStage
+                                ? `Active Stage ${inProgressStage.stage}: ${inProgressStage.title}`
+                                : 'Clinical Journey Initialized'}
+                          </p>
+                          <p className="text-xs text-slate-400">
+                            {completedCount === totalStages
+                              ? 'All 5 clinical and cryptographic stages have been completed and sealed.'
+                              : inProgressStage
+                                ? inProgressStage.description
+                                : 'Waiting for nursing vitals capture to begin Stage 1.'}
+                          </p>
+                        </div>
+                        <Badge tone={completedCount === totalStages ? 'success' : completedCount > 0 ? 'info' : 'neutral'}>
+                          {completedCount === totalStages ? '100% COMPLETE' : 'IN PROGRESS'}
+                        </Badge>
+                      </div>
+
+                      {/* 5-Node Circular Stepper */}
+                      <div className="flex items-center justify-between gap-1">
+                        {auditTrail.stages.map((st: any, idx: number) => {
+                          const isDone = st.status === 'COMPLETED';
+                          const isActive = st.status === 'IN_PROGRESS';
+                          return (
+                            <React.Fragment key={st.stage}>
+                              <div className="flex flex-col items-center gap-1.5 min-w-0">
+                                <div
+                                  className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold border-2 transition-all ${
+                                    isDone
+                                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 shadow-sm shadow-emerald-500/30'
+                                      : isActive
+                                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 animate-pulse'
+                                        : 'bg-slate-800/80 border-slate-700 text-slate-500'
+                                  }`}
+                                  title={`Stage ${st.stage}: ${st.title}`}
+                                >
+                                  {isDone ? <CheckCircle2 className="w-4 h-4" /> : st.stage}
+                                </div>
+                                <span className={`text-[10px] font-semibold text-center truncate max-w-[80px] ${
+                                  isDone ? 'text-emerald-300' : isActive ? 'text-cyan-300' : 'text-slate-500'
+                                }`}>
+                                  {st.stage === 1 ? 'Vitals' : st.stage === 2 ? 'Key Sent' : st.stage === 3 ? 'Unlocked' : st.stage === 4 ? 'Prescribed' : 'Dispensed'}
+                                </span>
+                              </div>
+                              {idx < auditTrail.stages.length - 1 && (
+                                <div className={`flex-1 h-0.5 rounded-full mb-5 transition-all ${
+                                  isDone ? 'bg-gradient-to-r from-emerald-400 to-cyan-400' : 'bg-slate-800'
+                                }`} />
+                              )}
+                            </React.Fragment>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Stage 1 to Last Detailed Breakdown */}
                   <div className="space-y-2.5">
                     {auditTrail.stages.map((st: any) => (
                       <div
@@ -1022,23 +1132,36 @@ export default function PatientDashboard() {
                               : 'bg-slate-900/60 border-slate-800'
                         }`}
                       >
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-slate-800 text-slate-200 border border-slate-700">
-                              STAGE {st.stage}
-                            </span>
-                            <span className="text-sm font-bold text-white">{st.title}</span>
+                        <div className="flex items-start gap-3">
+                          <div
+                            className={`w-8 h-8 rounded-full shrink-0 flex items-center justify-center text-xs font-bold border-2 mt-0.5 ${
+                              st.status === 'COMPLETED'
+                                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                                : st.status === 'IN_PROGRESS'
+                                  ? 'bg-amber-500/20 border-amber-400 text-amber-300 animate-pulse'
+                                  : 'bg-slate-800 border-slate-700 text-slate-500'
+                            }`}
+                          >
+                            {st.status === 'COMPLETED' ? <CheckCircle2 className="w-4 h-4" /> : st.stage}
                           </div>
-                          <p className="text-xs text-slate-300">{st.description}</p>
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
-                            {st.actor && <span>Actor: <strong className="text-slate-200">{st.actor}</strong></span>}
-                            {st.timestamp && <span className="font-mono">{new Date(st.timestamp).toLocaleString()}</span>}
-                            {st.details && <span>Note: {st.details}</span>}
-                            {st.auditHash && (
-                              <span className="font-mono text-cyan-400">
-                                SHA-256: {String(st.auditHash).slice(0, 14)}…
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-slate-800 text-slate-200 border border-slate-700">
+                                STAGE {st.stage}
                               </span>
-                            )}
+                              <span className="text-sm font-bold text-white">{st.title}</span>
+                            </div>
+                            <p className="text-xs text-slate-300">{st.description}</p>
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
+                              {st.actor && <span>Actor: <strong className="text-slate-200">{st.actor}</strong></span>}
+                              {st.timestamp && <span className="font-mono">{new Date(st.timestamp).toLocaleString()}</span>}
+                              {st.details && <span>Note: {st.details}</span>}
+                              {st.auditHash && (
+                                <span className="font-mono text-cyan-400">
+                                  SHA-256: {String(st.auditHash).slice(0, 14)}…
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
                         <Badge tone={st.status === 'COMPLETED' ? 'success' : st.status === 'IN_PROGRESS' ? 'warning' : 'neutral'}>
@@ -1073,7 +1196,8 @@ export default function PatientDashboard() {
                     </div>
                   )}
                 </div>
-              )}
+                );
+              })()}
             </Panel>
           </div>
         )}
