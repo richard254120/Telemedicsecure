@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { PrismaClient, Role, PrescriptionStatus } from '@prisma/client';
+import { PrismaClient, Role, PrescriptionStatus, NotificationType } from '@prisma/client';
 import argon2 from 'argon2';
 import * as bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
@@ -14,6 +14,7 @@ import {
 } from '../utils/crypto';
 import { createChainedAuditEvent } from '../services/audit.service';
 import { rulesEngine } from '../services/rulesEngine.service';
+import { notify } from '../services/notification.service';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -215,6 +216,170 @@ router.get('/', async (req: Request, res: Response) => {
     res.json(prescriptions);
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to retrieve prescriptions', details: err.message });
+  }
+});
+
+// ==========================================
+// 3.2. PATIENT END-TO-END PROCESS AUDIT TRAIL (Stage 1 to Last)
+// ==========================================
+router.get('/my-audit-trail', requireRole([Role.PATIENT]), async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user;
+
+    const [vitals, grants, prescriptions, accessEvents] = await Promise.all([
+      prisma.vitalSign.findMany({
+        where: {
+          sentToPatientAt: { not: null },
+          OR: [
+            { patientId: user.id },
+            { consultation: { patientId: user.id } },
+          ],
+        },
+        include: {
+          capturedBy: { select: { id: true, firstName: true, lastName: true, role: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.accessGrant.findMany({
+        where: { patientId: user.id },
+        include: {
+          grantee: { select: { id: true, firstName: true, lastName: true, role: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.prescription.findMany({
+        where: { consultation: { patientId: user.id } },
+        include: {
+          items: true,
+          signature: true,
+          doctor: { select: { id: true, firstName: true, lastName: true, role: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.patientAccessEvent.findMany({
+        where: { patientId: user.id, action: 'READ_VITALS' },
+        include: {
+          viewer: { select: { id: true, firstName: true, lastName: true, role: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+      }),
+    ]);
+
+    const resourceIds = [
+      ...vitals.map(v => `VitalSign:${v.id}`),
+      ...grants.map(g => `AccessGrant:${g.id}`),
+      ...prescriptions.map(rx => `Prescription:${rx.id}`),
+    ];
+
+    const auditEvents = resourceIds.length > 0
+      ? await prisma.auditEvent.findMany({
+          where: { resource: { in: resourceIds } },
+          include: {
+            user: { select: { id: true, firstName: true, lastName: true, role: true } },
+          },
+          orderBy: { timestamp: 'asc' },
+        })
+      : [];
+
+    const latestVital = vitals[0] || null;
+    const latestGrant = grants[0] || null;
+    const redeemedGrant = grants.find(g => Boolean(g.redeemedAt)) || null;
+    const latestVitalsRead = accessEvents[0] || null;
+    const latestRx = prescriptions[0] || null;
+    const dispensedRx = prescriptions.find(rx => rx.status === PrescriptionStatus.DISPENSED) || null;
+    const dispenseEvent = dispensedRx
+      ? auditEvents.find(e => e.resource === `Prescription:${dispensedRx.id}` && e.action === 'DISPENSE_PRESCRIPTION')
+      : null;
+
+    const findAuditHash = (resource: string, action?: string) => {
+      const ev = auditEvents.find(e => e.resource === resource && (!action || e.action === action));
+      return ev?.hash || null;
+    };
+
+    const stages = [
+      {
+        stage: 1,
+        key: 'VITALS_CAPTURED_AND_SENT',
+        title: 'Nurse Captured & Sent Vitals',
+        description: 'Vital signs captured, AES-256-GCM encrypted, and dispatched to your portal.',
+        status: latestVital ? 'COMPLETED' : 'PENDING',
+        actor: latestVital?.capturedBy
+          ? `${latestVital.capturedBy.firstName} ${latestVital.capturedBy.lastName} (${latestVital.capturedBy.role})`
+          : null,
+        timestamp: latestVital?.sentToPatientAt || latestVital?.createdAt || null,
+        auditHash: latestVital ? findAuditHash(`VitalSign:${latestVital.id}`) : null,
+      },
+      {
+        stage: 2,
+        key: 'DOCTOR_SELECTED_KEY_ISSUED',
+        title: 'Preferred Doctor Chosen & Key Issued',
+        description: 'You selected your preferred doctor and generated a one-time access key.',
+        status: latestGrant ? 'COMPLETED' : latestVital ? 'IN_PROGRESS' : 'PENDING',
+        actor: latestGrant?.grantee
+          ? `Dr. ${latestGrant.grantee.firstName} ${latestGrant.grantee.lastName}`
+          : null,
+        timestamp: latestGrant?.createdAt || null,
+        auditHash: latestGrant ? findAuditHash(`AccessGrant:${latestGrant.id}`) : null,
+      },
+      {
+        stage: 3,
+        key: 'DOCTOR_REDEEMED_AND_REVIEWED',
+        title: 'Doctor Redeemed Key & Reviewed Vitals',
+        description: 'Doctor entered your key to unlock and inspect your vital signs.',
+        status: redeemedGrant || latestVitalsRead ? 'COMPLETED' : latestGrant ? 'IN_PROGRESS' : 'PENDING',
+        actor: latestVitalsRead?.viewer
+          ? `Dr. ${latestVitalsRead.viewer.firstName} ${latestVitalsRead.viewer.lastName}`
+          : redeemedGrant?.grantee
+            ? `Dr. ${redeemedGrant.grantee.firstName} ${redeemedGrant.grantee.lastName}`
+            : null,
+        timestamp: latestVitalsRead?.createdAt || redeemedGrant?.redeemedAt || null,
+        auditHash: redeemedGrant ? findAuditHash(`AccessGrant:${redeemedGrant.id}`, 'ACCESS_GRANT_REDEEMED') : null,
+      },
+      {
+        stage: 4,
+        key: 'PRESCRIPTION_ISSUED_AND_SIGNED',
+        title: 'Doctor Prescribed & Ed25519 Signed',
+        description: 'Doctor issued your e-prescription, signed it with Ed25519, and routed it to Pharmacy.',
+        status: latestRx ? 'COMPLETED' : (redeemedGrant || latestVitalsRead) ? 'IN_PROGRESS' : 'PENDING',
+        actor: latestRx?.doctor
+          ? `Dr. ${latestRx.doctor.firstName} ${latestRx.doctor.lastName}`
+          : null,
+        timestamp: latestRx?.createdAt || null,
+        auditHash: latestRx ? findAuditHash(`Prescription:${latestRx.id}`, 'ISSUE_PRESCRIPTION') : null,
+      },
+      {
+        stage: 5,
+        key: 'PHARMACIST_DISPENSED',
+        title: 'Pharmacist Issued Prescribed Drugs',
+        description: 'Pharmacist verified the Ed25519 signature and dispensed your medication.',
+        status: dispensedRx ? 'COMPLETED' : latestRx ? 'IN_PROGRESS' : 'PENDING',
+        actor: dispenseEvent?.user
+          ? `${dispenseEvent.user.firstName} ${dispenseEvent.user.lastName} (${dispenseEvent.user.role})`
+          : dispensedRx
+            ? 'Clinical Pharmacist'
+            : null,
+        timestamp: dispenseEvent?.timestamp || dispensedRx?.updatedAt || null,
+        details: dispensedRx?.statusReason || null,
+        auditHash: dispensedRx ? findAuditHash(`Prescription:${dispensedRx.id}`, 'DISPENSE_PRESCRIPTION') : null,
+      },
+    ];
+
+    res.json({
+      stages,
+      events: auditEvents.map(e => ({
+        id: e.id,
+        action: e.action,
+        resource: e.resource,
+        timestamp: e.timestamp,
+        hash: e.hash,
+        previousHash: e.prevHash,
+        actor: e.user ? `${e.user.firstName} ${e.user.lastName}` : 'System',
+        actorRole: e.user?.role || 'SYSTEM',
+      })),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to build patient audit trail', details: err.message });
   }
 });
 
@@ -462,6 +627,34 @@ router.post('/', requireRole([Role.DOCTOR]), async (req: Request, res: Response)
       userAgent: (req.headers['user-agent'] as string) || 'unknown'
     });
 
+    // 9. Notify patient and active pharmacists
+    const targetPatientId = prescription.consultation?.patientId;
+    if (targetPatientId) {
+      await notify({
+        userId: targetPatientId,
+        type: NotificationType.GENERIC,
+        title: 'New e-Prescription issued',
+        body: `Dr. ${doctorUser.firstName} ${doctorUser.lastName} issued an Ed25519-signed prescription and sent it to the Pharmacy for dispensing.`,
+        link: '/patient?tab=prescriptions',
+      });
+    }
+
+    const pharmacists = await prisma.user.findMany({
+      where: { role: Role.PHARMACIST, isActive: true },
+      select: { id: true },
+    });
+    await Promise.all(
+      pharmacists.map(p =>
+        notify({
+          userId: p.id,
+          type: NotificationType.GENERIC,
+          title: 'New prescription awaiting dispensing',
+          body: `Dr. ${doctorUser.firstName} ${doctorUser.lastName} sent prescription RX-${prescription.id.slice(0, 8).toUpperCase()} for ${prescription.consultation?.patient?.firstName || 'patient'}.`,
+          link: '/pharmacist',
+        })
+      )
+    );
+
     res.status(201).json({
       message: 'Prescription issued and cryptographically signed with Ed25519',
       prescription: {
@@ -505,7 +698,11 @@ router.post('/:id/dispense', requireRole([Role.DOCTOR, Role.NURSE, Role.PHARMACI
         status: PrescriptionStatus.DISPENSED,
         statusReason: pharmacyNotes || 'Dispensed by pharmacy'
       },
-      include: { items: true, signature: true }
+      include: {
+        items: true,
+        signature: true,
+        consultation: { select: { patientId: true } }
+      }
     });
 
     // Audit log state change
@@ -516,6 +713,16 @@ router.post('/:id/dispense', requireRole([Role.DOCTOR, Role.NURSE, Role.PHARMACI
       ipAddress: req.ip || 'unknown',
       userAgent: (req.headers['user-agent'] as string) || 'unknown'
     });
+
+    if (updated.consultation?.patientId) {
+      await notify({
+        userId: updated.consultation.patientId,
+        type: NotificationType.GENERIC,
+        title: 'Prescription drugs issued by pharmacist',
+        body: `${user.firstName} ${user.lastName} (${user.role}) dispensed your prescription RX-${prescriptionId.slice(0, 8).toUpperCase()}. View your prescriptions and full audit trail.`,
+        link: '/patient?tab=prescriptions',
+      });
+    }
 
     res.json({
       message: 'Prescription successfully marked as DISPENSED',

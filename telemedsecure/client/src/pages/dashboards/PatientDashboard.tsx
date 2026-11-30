@@ -61,6 +61,7 @@ export default function PatientDashboard() {
   // State
   const [appointments, setAppointments] = useState<any[]>([]);
   const [myVitals, setMyVitals] = useState<any[]>([]);
+  const [auditTrail, setAuditTrail] = useState<{ stages: any[]; events: any[] }>({ stages: [], events: [] });
   const [records, setRecords] = useState<any[]>([]);
   const [prescriptions, setPrescriptions] = useState<any[]>([]);
   const [consents, setConsents] = useState<any[]>([]);
@@ -302,13 +303,14 @@ export default function PatientDashboard() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [appRes, recRes, rxRes, conRes, invRes, vitalsRes] = await Promise.all([
+      const [appRes, recRes, rxRes, conRes, invRes, vitalsRes, auditRes] = await Promise.all([
         apiGet<any[]>(getAuthHeaders, '/consultations', 'Failed to load appointments'),
         apiGet<any[]>(getAuthHeaders, '/medical-records', 'Failed to load records'),
         apiGet<any[]>(getAuthHeaders, '/prescriptions', 'Failed to load prescriptions'),
         apiGet<any[]>(getAuthHeaders, '/gdpr/consent', 'Failed to load consent settings'),
         apiGet<any[]>(getAuthHeaders, '/billing/invoices', 'Failed to load invoices'),
-        apiGet<any[]>(getAuthHeaders, '/vital-signs/my-vitals', 'Failed to load vital signs').catch(() => [])
+        apiGet<any[]>(getAuthHeaders, '/vital-signs/my-vitals', 'Failed to load vital signs').catch(() => []),
+        apiGet<{ stages: any[]; events: any[] }>(getAuthHeaders, '/prescriptions/my-audit-trail', 'Failed to load audit trail').catch(() => ({ stages: [], events: [] }))
       ]);
 
       setAppointments(Array.isArray(appRes) ? appRes : []);
@@ -317,6 +319,7 @@ export default function PatientDashboard() {
       setConsents(Array.isArray(conRes) ? conRes : []);
       setPatientInvoices(Array.isArray(invRes) ? invRes : []);
       setMyVitals(Array.isArray(vitalsRes) ? vitalsRes : []);
+      setAuditTrail(auditRes && Array.isArray(auditRes.stages) ? auditRes : { stages: [], events: [] });
     } catch (e) {
       console.error('Error loading patient dashboard data', e);
       setLoadError(errorMessage(e, 'Unable to load your health record'));
@@ -933,6 +936,11 @@ export default function PatientDashboard() {
                       <p className="text-[11px] text-slate-400">
                         Prescribed by: {rx.doctor ? `Dr. ${rx.doctor.firstName} ${rx.doctor.lastName}` : 'Physician'} • {new Date(rx.createdAt).toLocaleDateString()}
                       </p>
+                      {rx.status === 'DISPENSED' && (
+                        <p className="text-[11px] text-emerald-300 font-semibold">
+                          Issued by Pharmacist: {rx.statusReason || 'Dispensed by pharmacy'} • {new Date(rx.updatedAt).toLocaleString()}
+                        </p>
+                      )}
 
                       {/* Prescription Fulfillment Pipeline Stepper */}
                       <div className="pt-2 border-t border-slate-700/60 max-w-md">
@@ -950,8 +958,8 @@ export default function PatientDashboard() {
                             <span className={`text-[9px] font-bold block ${rx.signature ? 'text-emerald-400' : 'text-slate-500'}`}>2. Ed25519 Signed</span>
                           </div>
                           <div className="space-y-1">
-                            <div className={`h-1.5 rounded-full ${rx.status === 'VERIFIED' || rx.status === 'DISPENSED' ? 'bg-cyan-500 shadow-sm shadow-cyan-500/50' : 'bg-slate-700'}`} />
-                            <span className={`text-[9px] font-bold block ${rx.status === 'VERIFIED' || rx.status === 'DISPENSED' ? 'text-cyan-400' : 'text-slate-500'}`}>3. Pharmacy Verified</span>
+                            <div className={`h-1.5 rounded-full ${rx.signature ? 'bg-cyan-500 shadow-sm shadow-cyan-500/50' : 'bg-slate-700'}`} />
+                            <span className={`text-[9px] font-bold block ${rx.signature ? 'text-cyan-400' : 'text-slate-500'}`}>3. Sent to Pharmacy</span>
                           </div>
                           <div className="space-y-1">
                             <div className={`h-1.5 rounded-full ${rx.status === 'DISPENSED' ? 'bg-blue-500 shadow-sm shadow-blue-500/50' : 'bg-slate-700'}`} />
@@ -987,6 +995,86 @@ export default function PatientDashboard() {
                 ))}
               </div>
             )}
+
+            {/* Complete End-to-End Process Audit Trail (Stage 1 to Last) */}
+            <Panel
+              title="Complete Clinical & Prescription Audit Trail (Stage 1 to Last)"
+              icon={ShieldCheck}
+              description="Tamper-evident chronological record from Nurse vitals capture through Doctor prescription and Pharmacist dispensing."
+            >
+              {auditTrail.stages.length === 0 ? (
+                <EmptyState
+                  icon={Clock}
+                  title="No process stages recorded yet"
+                  description="Your end-to-end clinical audit trail will populate automatically as your vitals are captured, shared, prescribed, and dispensed."
+                />
+              ) : (
+                <div className="space-y-5">
+                  <div className="space-y-2.5">
+                    {auditTrail.stages.map((st: any) => (
+                      <div
+                        key={st.stage}
+                        className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
+                          st.status === 'COMPLETED'
+                            ? 'bg-emerald-500/10 border-emerald-500/30'
+                            : st.status === 'IN_PROGRESS'
+                              ? 'bg-amber-500/10 border-amber-500/30'
+                              : 'bg-slate-900/60 border-slate-800'
+                        }`}
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-slate-800 text-slate-200 border border-slate-700">
+                              STAGE {st.stage}
+                            </span>
+                            <span className="text-sm font-bold text-white">{st.title}</span>
+                          </div>
+                          <p className="text-xs text-slate-300">{st.description}</p>
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
+                            {st.actor && <span>Actor: <strong className="text-slate-200">{st.actor}</strong></span>}
+                            {st.timestamp && <span className="font-mono">{new Date(st.timestamp).toLocaleString()}</span>}
+                            {st.details && <span>Note: {st.details}</span>}
+                            {st.auditHash && (
+                              <span className="font-mono text-cyan-400">
+                                SHA-256: {String(st.auditHash).slice(0, 14)}…
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <Badge tone={st.status === 'COMPLETED' ? 'success' : st.status === 'IN_PROGRESS' ? 'warning' : 'neutral'}>
+                          {st.status}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+
+                  {auditTrail.events.length > 0 && (
+                    <div className="pt-3 border-t border-slate-800 space-y-2">
+                      <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
+                        Cryptographic Audit Ledger ({auditTrail.events.length} Chained Events)
+                      </h4>
+                      <div className="grid gap-1.5 max-h-64 overflow-y-auto pr-1">
+                        {auditTrail.events.map((ev: any) => (
+                          <div
+                            key={ev.id}
+                            className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-[11px]"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-mono font-bold text-cyan-300 shrink-0">{ev.action}</span>
+                              <span className="text-slate-400 truncate">by {ev.actor} ({ev.actorRole})</span>
+                            </div>
+                            <div className="flex items-center gap-3 shrink-0 font-mono text-slate-400">
+                              <span>{new Date(ev.timestamp).toLocaleString()}</span>
+                              <span className="text-emerald-400">{String(ev.hash).slice(0, 10)}…</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </Panel>
           </div>
         )}
 

@@ -2094,9 +2094,23 @@ export default function DoctorDashboard() {
                             {entry.purpose || 'Vital signs shared by patient'} · Expires {new Date(entry.expiresAt).toLocaleString()}
                           </p>
                         </div>
-                        <Badge tone={entry.unlocked ? 'success' : 'warning'}>
-                          {entry.unlocked ? 'UNLOCKED' : 'LOCKED • KEY REQUIRED'}
-                        </Badge>
+                        <div className="flex items-center gap-2">
+                          <Badge tone={entry.unlocked ? 'success' : 'warning'}>
+                            {entry.unlocked ? 'UNLOCKED' : 'LOCKED • KEY REQUIRED'}
+                          </Badge>
+                          {entry.unlocked && entry.patient?.id && (
+                            <Button
+                              variant="primary"
+                              icon={Pill}
+                              onClick={() => {
+                                setSelectedPatientId(entry.patient.id);
+                                setActiveTab('eprescribe');
+                              }}
+                            >
+                              Prescribe for Patient
+                            </Button>
+                          )}
+                        </div>
                       </div>
 
                       {!entry.unlocked ? (
