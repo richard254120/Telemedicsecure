@@ -472,7 +472,13 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
         <div className="px-4 py-2 bg-slate-900/80 border-b border-slate-800 flex items-center justify-between gap-2">
           <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300 shrink-0">Patient Thread</span>
           <select
-            value={consultationId.startsWith('care-team-patient-') ? consultationId.replace('care-team-patient-', '') : ''}
+            value={
+              consultationId.startsWith('dm_')
+                ? consultationId.slice(3).split('__')[0]
+                : consultationId.startsWith('care-team-patient-')
+                  ? consultationId.replace('care-team-patient-', '')
+                  : ''
+            }
             onChange={(e) => {
               if (e.target.value) onSelectPatientChannel(e.target.value);
             }}
