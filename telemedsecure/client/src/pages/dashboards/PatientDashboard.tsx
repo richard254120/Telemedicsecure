@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { API_BASE } from '../../config';
+import { API_BASE, WS_URL } from '../../config';
+import { io, Socket } from 'socket.io-client';
 import {
   Calendar,
   FileText,
@@ -99,6 +100,8 @@ export default function PatientDashboard() {
   const [selectedRxForDoc, setSelectedRxForDoc] = useState<any | null>(null);
   const [show2FAModal, setShow2FAModal] = useState(false);
   const [showChatDrawer, setShowChatDrawer] = useState(false);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [incomingChatToast, setIncomingChatToast] = useState<any | null>(null);
   const [selectedChatDoctorId, setSelectedChatDoctorId] = useState('');
   const [pendingChatMessage, setPendingChatMessage] = useState<{ id: string; text: string; doctorName?: string } | null>(null);
   const [showBookModal, setShowBookModal] = useState(false);
@@ -135,6 +138,47 @@ export default function PatientDashboard() {
     fetchDoctors();
     fetchCareAccess();
   }, [user]);
+
+  // Real-time background WebSocket listener for Patient <-> Doctor <-> Nurse communication
+  useEffect(() => {
+    if (!user?.id) return;
+    const socket: Socket = io(WS_URL, {
+      transports: ['websocket', 'polling']
+    });
+
+    socket.on('connect', () => {
+      socket.emit('register-user', { userId: user.id, role: user.role });
+      socket.emit('join-room', {
+        consultationId: `care-team-patient-${user.id}`,
+        userId: user.id,
+        role: user.role
+      });
+    });
+
+    const handleIncomingChat = (payload: any) => {
+      if (!payload || payload.senderId === user.id) return;
+      if (!showChatDrawer) {
+        setUnreadChatCount((c) => c + 1);
+        setIncomingChatToast(payload);
+        setTimeout(() => {
+          setIncomingChatToast((curr: any) => (curr?.id === payload.id ? null : curr));
+        }, 7000);
+      }
+    };
+
+    socket.on('clinical-notification', handleIncomingChat);
+    socket.on('chat-message', handleIncomingChat);
+    socket.on('notification', () => {
+      fetchPatientData();
+      fetchCareAccess();
+    });
+    socket.on('consultation-started', () => fetchPatientData());
+    socket.on('consultation-ended', () => fetchPatientData());
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [user?.id, showChatDrawer]);
 
   const fetchDoctors = async () => {
     try {
@@ -495,7 +539,17 @@ export default function PatientDashboard() {
   const headerActions = (
     <>
       <NotificationBell getAuthHeaders={getAuthHeaders} userId={user?.id} />
-      <Button variant="ghost" icon={MessageSquare} onClick={() => setShowChatDrawer(true)}>Care Chat</Button>
+      <Button
+        variant="ghost"
+        icon={MessageSquare}
+        onClick={() => {
+          setUnreadChatCount(0);
+          setIncomingChatToast(null);
+          setShowChatDrawer(true);
+        }}
+      >
+        Care Chat{unreadChatCount > 0 ? ` (${unreadChatCount})` : ''}
+      </Button>
       <Button variant="secondary" icon={Video} onClick={joinActiveCall}>Join Call</Button>
       <Button variant="success" icon={PlusCircle} onClick={() => setShowBookModal(true)}>Book Consultation</Button>
     </>
@@ -1787,6 +1841,33 @@ export default function PatientDashboard() {
         isOpen={show2FAModal}
         onClose={() => setShow2FAModal(false)}
       />
+
+      {/* Real-Time Incoming Care Team Chat Toast */}
+      {incomingChatToast && !showChatDrawer && (
+        <div className="fixed bottom-5 right-5 z-50 max-w-sm rounded-2xl bg-slate-900/95 border border-cyan-500/40 shadow-2xl p-4 space-y-2 backdrop-blur-xl">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
+              <MessageSquare className="w-4 h-4" />
+              <span>{incomingChatToast.senderName || 'Care Team'} ({incomingChatToast.senderRole || 'CLINICAL'})</span>
+            </span>
+            <button onClick={() => setIncomingChatToast(null)} className="text-slate-400 hover:text-white">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-xs text-slate-200 line-clamp-2">{incomingChatToast.text}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setUnreadChatCount(0);
+              setIncomingChatToast(null);
+              setShowChatDrawer(true);
+            }}
+            className="w-full py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition"
+          >
+            Reply in Care Chat
+          </button>
+        </div>
+      )}
 
       {/* Real-Time Encrypted Clinical Care Chat Drawer */}
       <ClinicalChatDrawer

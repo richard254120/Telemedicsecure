@@ -3316,6 +3316,8 @@ export default function DoctorDashboard() {
         consultationId={`care-team-patient-${activePatient ? activePatient.id : (patients[0]?.id || 'general-clinical-channel')}`}
         recipientName={activePatient ? `${activePatient.firstName} ${activePatient.lastName} (Patient)` : "Attending Care Team Channel"}
         recipientRole="PATIENT"
+        patientsList={patients}
+        onSelectPatientChannel={(pid) => setSelectedPatientId(pid)}
         onKeyRedeemed={() => fetchDoctorData()}
       />
 

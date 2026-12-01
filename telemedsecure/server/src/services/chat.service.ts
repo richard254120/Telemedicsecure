@@ -111,7 +111,18 @@ export async function canAccessChannel(user: any, channelId: string): Promise<bo
     where: { patientId, granteeId: user.id },
     select: { id: true },
   });
-  return Boolean(grant);
+  if (grant) return true;
+
+  // Nurse who captured vital signs for this patient?
+  if (user.role === Role.NURSE) {
+    const vitals = await prisma.vitalSign.findFirst({
+      where: { patientId, capturedById: user.id },
+      select: { id: true },
+    });
+    if (vitals) return true;
+  }
+
+  return false;
 }
 
 export class ChatService {
@@ -217,12 +228,10 @@ export class ChatService {
       io.to(channelId).emit('chat-message', newMsg);
     }
 
-    // Real-time notification dispatch
+    // Real-time notification dispatch across Patient <-> Doctor <-> Nurse
+    this.fanOutChatNotification(channelId, newMsg).catch(console.error);
     if (message.senderRole === 'PATIENT') {
-      this.dispatchTeamChatNotification(channelId, newMsg).catch(console.error);
       this.triggerCareTeamTriageResponse(channelId, message.text, message.senderName).catch(console.error);
-    } else if (message.senderRole === 'DOCTOR' || message.senderRole === 'NURSE') {
-      this.dispatchPatientChatNotification(channelId, newMsg).catch(console.error);
     }
 
     return newMsg;
@@ -343,111 +352,84 @@ export class ChatService {
   }
 
   /**
-   * Fan a patient message out to every ACTIVE care-team member (doctors + nurses)
-   * of the channel's patient, falling back to the assigned doctor.
+   * Fan out any message in a care-team channel to all participants (Patient, Doctor, Nurse)
+   * except the sender, so all 3 roles receive real-time notifications & chat updates.
    */
-  private async dispatchTeamChatNotification(channelId: string, message: ClinicalChatMessage) {
+  private async fanOutChatNotification(channelId: string, message: ClinicalChatMessage) {
     try {
-      const patientId = (await resolveChannelPatientId(channelId)) || message.senderId;
+      const patientId = await resolveChannelPatientId(channelId);
       if (!patientId) return;
 
-      const members = await prisma.careTeamMembership.findMany({
-        where: { patientId, status: CareTeamStatus.ACTIVE },
-        select: { clinicianId: true },
-      });
-      const grants = await prisma.accessGrant.findMany({
-        where: { patientId, status: 'ACTIVE' },
-        select: { granteeId: true },
-      });
-      let recipientIds = Array.from(new Set([
+      const [members, grants, consults, vitalsNurses] = await Promise.all([
+        prisma.careTeamMembership.findMany({
+          where: { patientId, status: CareTeamStatus.ACTIVE },
+          select: { clinicianId: true },
+        }),
+        prisma.accessGrant.findMany({
+          where: { patientId, status: 'ACTIVE' },
+          select: { granteeId: true },
+        }),
+        prisma.consultation.findMany({
+          where: { patientId },
+          select: { doctorId: true },
+        }),
+        prisma.vitalSign.findMany({
+          where: { patientId, capturedById: { not: null } },
+          select: { capturedById: true },
+        }),
+      ]);
+
+      const recipientSet = new Set<string>([
+        patientId,
         ...members.map((m) => m.clinicianId),
         ...grants.map((g) => g.granteeId),
-      ]));
+        ...consults.map((c) => c.doctorId),
+        ...vitalsNurses.map((v) => v.capturedById!).filter(Boolean),
+      ]);
 
-      if (recipientIds.length === 0) {
-        // Fallback: assigned doctor (or any active doctor) so the thread is never dead.
-        const consult = await prisma.consultation.findFirst({
-          where: { patientId },
-          orderBy: { scheduledAt: 'desc' },
-          select: { doctorId: true },
+      // Remove sender so they don't notify themselves
+      recipientSet.delete(message.senderId);
+
+      // If no nurses are linked to this patient yet and a patient/doctor messaged, include active nurses
+      if (vitalsNurses.length === 0) {
+        const activeNurses = await prisma.user.findMany({
+          where: { role: 'NURSE', isActive: true },
+          select: { id: true },
+          take: 5,
         });
-        let doctorId = consult?.doctorId;
-        if (!doctorId) {
-          const doctor = await prisma.user.findFirst({
-            where: { role: 'DOCTOR', isActive: true },
-            orderBy: { createdAt: 'desc' },
-            select: { id: true },
-          });
-          doctorId = doctor?.id;
+        for (const n of activeNurses) {
+          if (n.id !== message.senderId) recipientSet.add(n.id);
         }
-        if (doctorId) recipientIds = [doctorId];
       }
 
       const io = getIO();
-      for (const clinicianId of recipientIds) {
+      for (const recipientId of recipientSet) {
         const notification: ClinicalChatNotification = {
           id: `notif-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
           type: 'NEW_CHAT_MESSAGE',
-          userId: clinicianId,
+          userId: recipientId,
           senderId: message.senderId,
           senderName: message.senderName,
           senderRole: message.senderRole,
           patientId,
-          patientName: message.senderName,
+          patientName: message.senderRole === 'PATIENT' ? message.senderName : 'Patient Care Channel',
           channelId,
           text: message.text,
           timestamp: message.timestamp,
           read: false,
         };
 
-        const list = userNotificationsStore.get(clinicianId) || [];
+        const list = userNotificationsStore.get(recipientId) || [];
         list.unshift(notification);
-        userNotificationsStore.set(clinicianId, list.slice(0, 50));
+        userNotificationsStore.set(recipientId, list.slice(0, 50));
 
         if (io) {
-          io.to(`user-${clinicianId}`).emit('clinical-notification', notification);
-          io.to(`user-${clinicianId}`).emit('chat-message', message);
+          io.to(`user-${recipientId}`).emit('clinical-notification', notification);
+          io.to(`user-${recipientId}`).emit('chat-message', message);
         }
       }
     } catch (err) {
-      console.error('Error dispatching team chat notification:', err);
-    }
-  }
-
-  /**
-   * Directly routes incoming clinician messages to the patient's notification queue
-   */
-  private async dispatchPatientChatNotification(channelId: string, message: ClinicalChatMessage) {
-    try {
-      const patientId = await resolveChannelPatientId(channelId);
-      if (!patientId) return;
-
-      const notification: ClinicalChatNotification = {
-        id: `notif-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        type: 'NEW_CHAT_MESSAGE',
-        userId: patientId,
-        senderId: message.senderId,
-        senderName: message.senderName,
-        senderRole: message.senderRole,
-        patientId,
-        patientName: 'Patient',
-        channelId,
-        text: message.text,
-        timestamp: message.timestamp,
-        read: false,
-      };
-
-      const list = userNotificationsStore.get(patientId) || [];
-      list.unshift(notification);
-      userNotificationsStore.set(patientId, list.slice(0, 50));
-
-      const io = getIO();
-      if (io) {
-        io.to(`user-${patientId}`).emit('clinical-notification', notification);
-        io.to(`user-${patientId}`).emit('chat-message', message);
-      }
-    } catch (err) {
-      console.error('Error dispatching patient chat notification:', err);
+      console.error('Error fanning out chat notification:', err);
     }
   }
 }

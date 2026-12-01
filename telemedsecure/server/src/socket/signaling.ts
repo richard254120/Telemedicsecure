@@ -228,6 +228,11 @@ export const setupSignaling = (io: Server) => {
       socket.to(data.consultationId).emit('chat-message', data);
     });
 
+    socket.on('chat-typing', (data: { consultationId: string; userId?: string; senderName?: string; senderRole?: string; isTyping: boolean }) => {
+      if (!data?.consultationId) return;
+      socket.to(data.consultationId).emit('chat-typing', data);
+    });
+
     // Leave consultation room
     socket.on('leave-room', (data: { consultationId: string, userId?: string }) => {
       handleSocketLeavingRoom(socket, data.consultationId);

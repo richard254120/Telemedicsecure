@@ -44,6 +44,8 @@ interface ClinicalChatDrawerProps {
   onKeyShared?: () => void;
   selectedDoctorId?: string;
   onSelectDoctor?: (doc: { id: string; firstName: string; lastName: string; role: string; specialty?: string } | null) => void;
+  patientsList?: Array<{ id: string; firstName: string; lastName: string }>;
+  onSelectPatientChannel?: (patientId: string) => void;
 }
 
 const KEY_CODE_REGEX = /\b([A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4})\b/;
@@ -59,12 +61,17 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
   onKeyRedeemed,
   onKeyShared,
   selectedDoctorId: externalDoctorId,
-  onSelectDoctor
+  onSelectDoctor,
+  patientsList = [],
+  onSelectPatientChannel
 }) => {
   const { user, getAuthHeaders } = useAuth();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [socket, setSocket] = useState<Socket | null>(null);
+  const [socketConnected, setSocketConnected] = useState(false);
+  const [typingPeer, setTypingPeer] = useState<{ senderName: string; senderRole: string } | null>(null);
+  const typingTimeoutRef = useRef<any>(null);
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -132,6 +139,11 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
     });
 
     newSocket.on('connect', () => {
+      setSocketConnected(true);
+      newSocket.emit('register-user', {
+        userId: user?.id || 'anonymous',
+        role: user?.role || 'PATIENT'
+      });
       newSocket.emit('join-room', {
         consultationId,
         userId: user?.id || 'anonymous',
@@ -139,11 +151,26 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
       });
     });
 
+    newSocket.on('disconnect', () => {
+      setSocketConnected(false);
+    });
+
+    newSocket.on('chat-typing', (data: { consultationId?: string; userId?: string; senderName?: string; senderRole?: string; isTyping: boolean }) => {
+      if (data.consultationId && data.consultationId !== consultationId) return;
+      if (data.userId && data.userId === user?.id) return;
+      if (data.isTyping) {
+        setTypingPeer({ senderName: data.senderName || 'Care Team', senderRole: data.senderRole || '' });
+      } else {
+        setTypingPeer(null);
+      }
+    });
+
     newSocket.on('chat-message', (data: any) => {
       // Discard messages belonging to other patient channels
       if (data.channelId && data.channelId !== consultationId) {
         return;
       }
+      setTypingPeer(null);
       setMessages(prev => {
         // Prevent duplicate insertions
         if (prev.some(m => m.id === data.id)) return prev;
@@ -365,10 +392,35 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
           <span>Channel: <strong className="text-slate-300 font-mono">#{consultationId.slice(0, 16)}</strong></span>
         </span>
-        <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-950 border border-cyan-800/50 text-cyan-300 font-mono">
-          E2EE Active
+        <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono flex items-center space-x-1.5 border ${
+          socketConnected
+            ? 'bg-emerald-950/70 border-emerald-700/50 text-emerald-300'
+            : 'bg-amber-950/70 border-amber-700/50 text-amber-300'
+        }`}>
+          <span className={`w-1.5 h-1.5 rounded-full ${socketConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+          <span>{socketConnected ? 'Live E2EE' : 'Connecting...'}</span>
         </span>
       </div>
+
+      {/* Staff Patient Channel Switcher (Doctor / Nurse) */}
+      {!isPatient && patientsList.length > 0 && onSelectPatientChannel && (
+        <div className="px-4 py-2 bg-slate-900/80 border-b border-slate-800 flex items-center justify-between gap-2">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300 shrink-0">Patient Thread</span>
+          <select
+            value={consultationId.startsWith('care-team-patient-') ? consultationId.replace('care-team-patient-', '') : ''}
+            onChange={(e) => {
+              if (e.target.value) onSelectPatientChannel(e.target.value);
+            }}
+            className="flex-1 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-cyan-500"
+          >
+            {patientsList.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.firstName} {p.lastName}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* Patient Attending Care Team Selector (patient explicitly chooses, no default doctor) */}
       {isPatient && (
@@ -630,6 +682,20 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
         </div>
       )}
 
+      {/* Live Typing Indicator */}
+      {typingPeer && (
+        <div className="px-4 py-1.5 bg-slate-900/60 border-t border-slate-800/60 text-[11px] text-cyan-300 flex items-center space-x-2">
+          <span className="flex space-x-0.5">
+            <span className="w-1.5 h-1.5 bg-cyan-400 rounded-full animate-bounce" />
+            <span className="w-1.5 h-1.5 bg-cyan-400 rounded-full animate-bounce" style={{ animationDelay: '0.15s' }} />
+            <span className="w-1.5 h-1.5 bg-cyan-400 rounded-full animate-bounce" style={{ animationDelay: '0.3s' }} />
+          </span>
+          <span>
+            <strong>{typingPeer.senderName}</strong>{typingPeer.senderRole ? ` (${typingPeer.senderRole})` : ''} is typing...
+          </span>
+        </div>
+      )}
+
       {/* Quick Clinical Templates Bar */}
       <div className="px-4 py-2 border-t border-slate-800/80 bg-slate-900/40 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
         {isPatient && (
@@ -666,8 +732,28 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
           <input
             type="text"
             value={inputText}
-            onChange={e => setInputText(e.target.value)}
-            placeholder="Type encrypted message to Attending Care Team..."
+            onChange={e => {
+              const val = e.target.value;
+              setInputText(val);
+              if (socket && user) {
+                socket.emit('chat-typing', {
+                  consultationId,
+                  userId: user.id,
+                  senderName: `${user.firstName} ${user.lastName}`,
+                  senderRole: user.role,
+                  isTyping: val.trim().length > 0
+                });
+                if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+                typingTimeoutRef.current = setTimeout(() => {
+                  socket.emit('chat-typing', {
+                    consultationId,
+                    userId: user.id,
+                    isTyping: false
+                  });
+                }, 2000);
+              }
+            }}
+            placeholder={isPatient ? 'Type encrypted message to your chosen Care Team...' : 'Type encrypted message to Patient & Care Team...'}
             className="flex-1 px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition font-sans"
           />
           <button
