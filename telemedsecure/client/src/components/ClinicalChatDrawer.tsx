@@ -15,7 +15,8 @@ import {
   Activity,
   AlertCircle,
   KeyRound,
-  CheckCircle2
+  CheckCircle2,
+  RefreshCw
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { io, Socket } from 'socket.io-client';
@@ -73,6 +74,8 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
   const [typingPeer, setTypingPeer] = useState<{ senderName: string; senderRole: string } | null>(null);
   const typingTimeoutRef = useRef<any>(null);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // Patient in-chat care team selection & key sharing state (never auto-selects a default doctor)
@@ -106,32 +109,51 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
         'Please enter the virtual video room'
       ];
 
+  // Merge newly incoming messages without losing optimistic or already-rendered chats
+  const syncIncomingMessages = async (opts?: { initial?: boolean; manual?: boolean }) => {
+    if (!isOpen) return;
+    if (opts?.initial) setLoading(true);
+    if (opts?.manual) setRefreshing(true);
+    try {
+      const headers = getAuthHeaders();
+      const res = await fetch(`${API_BASE}/chat/channels/${encodeURIComponent(consultationId)}/messages`, {
+        headers
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          if (opts?.initial) {
+            setMessages(data);
+          } else {
+            setMessages((prev) => {
+              const existingIds = new Set(prev.map((m) => m.id));
+              const newlyIncoming = data.filter((m: ChatMessage) => !existingIds.has(m.id));
+              if (newlyIncoming.length === 0) return prev;
+              // Drop any optimistic placeholders that have now been confirmed by the server
+              const cleanedPrev = prev.filter(
+                (m) =>
+                  !m.id.startsWith('msg-opt-') ||
+                  !newlyIncoming.some((inc: ChatMessage) => inc.senderId === m.senderId && inc.text === m.text)
+              );
+              return [...cleanedPrev, ...newlyIncoming];
+            });
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to sync message history:', err);
+    } finally {
+      if (opts?.initial) setLoading(false);
+      if (opts?.manual) setRefreshing(false);
+    }
+  };
+
   // 1. Fetch persistent history on open or channel change
   useEffect(() => {
     if (!isOpen) return;
 
     let isMounted = true;
-    const fetchHistory = async () => {
-      setLoading(true);
-      try {
-        const headers = getAuthHeaders();
-        const res = await fetch(`${API_BASE}/chat/channels/${encodeURIComponent(consultationId)}/messages`, {
-          headers
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (isMounted && Array.isArray(data)) {
-            setMessages(data);
-          }
-        }
-      } catch (err) {
-        console.warn('Failed to load message history:', err);
-      } finally {
-        if (isMounted) setLoading(false);
-      }
-    };
-
-    fetchHistory();
+    syncIncomingMessages({ initial: true });
 
     // 2. Setup Socket.io real-time connection
     const newSocket = io(WS_URL, {
@@ -197,6 +219,15 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
       newSocket.disconnect();
     };
   }, [isOpen, consultationId, user]);
+
+  // Auto-refresh interval that keeps appending newly incoming chats in real time
+  useEffect(() => {
+    if (!isOpen || !autoRefresh) return;
+    const timer = setInterval(() => {
+      syncIncomingMessages({ initial: false, manual: false });
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [isOpen, autoRefresh, consultationId]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -377,29 +408,55 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
           </div>
         </div>
 
-        <button
-          onClick={onClose}
-          className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition"
-          title="Close Care Chat"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        <div className="flex items-center space-x-1.5">
+          <button
+            type="button"
+            onClick={() => syncIncomingMessages({ manual: true })}
+            disabled={refreshing}
+            className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-cyan-300 hover:text-white transition disabled:opacity-50"
+            title="Refresh incoming chats"
+          >
+            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+          </button>
+          <button
+            onClick={onClose}
+            className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition"
+            title="Close Care Chat"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* Security Status Banner */}
-      <div className="px-4 py-2 bg-slate-900/50 border-b border-slate-800/60 flex items-center justify-between text-[11px] text-slate-400">
-        <span className="flex items-center space-x-1">
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-          <span>Channel: <strong className="text-slate-300 font-mono">#{consultationId.slice(0, 16)}</strong></span>
+      <div className="px-4 py-2 bg-slate-900/50 border-b border-slate-800/60 flex items-center justify-between text-[11px] text-slate-400 gap-2">
+        <span className="flex items-center space-x-1 truncate">
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <span className="truncate">Channel: <strong className="text-slate-300 font-mono">#{consultationId.slice(0, 14)}</strong></span>
         </span>
-        <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono flex items-center space-x-1.5 border ${
-          socketConnected
-            ? 'bg-emerald-950/70 border-emerald-700/50 text-emerald-300'
-            : 'bg-amber-950/70 border-amber-700/50 text-amber-300'
-        }`}>
-          <span className={`w-1.5 h-1.5 rounded-full ${socketConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
-          <span>{socketConnected ? 'Live E2EE' : 'Connecting...'}</span>
-        </span>
+        <div className="flex items-center space-x-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setAutoRefresh((v) => !v)}
+            className={`text-[10px] px-2 py-0.5 rounded-full font-mono flex items-center space-x-1 border transition ${
+              autoRefresh
+                ? 'bg-cyan-950/70 border-cyan-700/50 text-cyan-300 hover:bg-cyan-900/70'
+                : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+            }`}
+            title="Toggle automatic real-time chat refresh"
+          >
+            <RefreshCw className={`w-2.5 h-2.5 ${autoRefresh ? 'animate-spin' : ''}`} style={autoRefresh ? { animationDuration: '4s' } : undefined} />
+            <span>{autoRefresh ? 'Auto-Sync' : 'Paused'}</span>
+          </button>
+          <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono flex items-center space-x-1.5 border ${
+            socketConnected
+              ? 'bg-emerald-950/70 border-emerald-700/50 text-emerald-300'
+              : 'bg-amber-950/70 border-amber-700/50 text-amber-300'
+          }`}>
+            <span className={`w-1.5 h-1.5 rounded-full ${socketConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+            <span>{socketConnected ? 'Live E2EE' : 'Connecting...'}</span>
+          </span>
+        </div>
       </div>
 
       {/* Staff Patient Channel Switcher (Doctor / Nurse) */}
