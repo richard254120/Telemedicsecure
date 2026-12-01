@@ -13,7 +13,9 @@ import {
   Users,
   CheckCheck,
   Activity,
-  AlertCircle
+  AlertCircle,
+  KeyRound,
+  CheckCircle2
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { io, Socket } from 'socket.io-client';
@@ -36,14 +38,24 @@ interface ClinicalChatDrawerProps {
   consultationId?: string;
   recipientName?: string;
   recipientRole?: string;
+  pendingMessage?: { id: string; text: string } | null;
+  onPendingMessageSent?: () => void;
+  onKeyRedeemed?: () => void;
+  onKeyShared?: () => void;
 }
+
+const KEY_CODE_REGEX = /\b([A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4})\b/;
 
 export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
   isOpen,
   onClose,
   consultationId = 'general-clinical-channel',
   recipientName = 'Attending Care Team',
-  recipientRole = 'CARE_TEAM'
+  recipientRole = 'CARE_TEAM',
+  pendingMessage = null,
+  onPendingMessageSent,
+  onKeyRedeemed,
+  onKeyShared
 }) => {
   const { user, getAuthHeaders } = useAuth();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -51,6 +63,20 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
   const [socket, setSocket] = useState<Socket | null>(null);
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const lastSentPendingIdRef = useRef<string | null>(null);
+
+  // Patient in-chat key sharing state
+  const [showKeyShareBar, setShowKeyShareBar] = useState(false);
+  const [chatDoctors, setChatDoctors] = useState<Array<{ id: string; firstName: string; lastName: string; role: string; specialty?: string }>>([]);
+  const [selectedDocId, setSelectedDocId] = useState('');
+  const [shareScope, setShareScope] = useState<'VITALS_READ' | 'RECORDS_READ'>('VITALS_READ');
+  const [shareTtl, setShareTtl] = useState('24h');
+  const [sharingKey, setSharingKey] = useState(false);
+  const [keyShareErr, setKeyShareErr] = useState<string | null>(null);
+
+  // Doctor inline key redemption state
+  const [redeemingCode, setRedeemingCode] = useState<string | null>(null);
+  const [redeemedCodes, setRedeemedCodes] = useState<Record<string, 'ok' | string>>({});
 
   // Quick Templates based on role
   const isPatient = user?.role === 'PATIENT';
@@ -187,6 +213,95 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
     }
   };
 
+  // Auto-send pending message (e.g. "Send Key via Chat" from Vitals tab)
+  useEffect(() => {
+    if (!isOpen || !pendingMessage || !user) return;
+    if (lastSentPendingIdRef.current === pendingMessage.id) return;
+    lastSentPendingIdRef.current = pendingMessage.id;
+    handleSendMessage(pendingMessage.text);
+    onPendingMessageSent?.();
+  }, [isOpen, pendingMessage, user]);
+
+  // Load doctors directory for patients when sharing keys in chat
+  useEffect(() => {
+    if (!isOpen || !isPatient || chatDoctors.length > 0) return;
+    const loadGrantees = async () => {
+      try {
+        const res = await fetch(`${API_BASE}/access/grantees`, { headers: getAuthHeaders() });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            const docs = data.filter((d: any) => d.role === 'DOCTOR');
+            setChatDoctors(docs.length > 0 ? docs : data);
+            if ((docs.length > 0 || data.length > 0) && !selectedDocId) {
+              setSelectedDocId((docs[0] || data[0]).id);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Failed to load doctors for chat key sharing:', err);
+      }
+    };
+    loadGrantees();
+  }, [isOpen, isPatient]);
+
+  const handleInChatShareKey = async () => {
+    if (!selectedDocId) {
+      setKeyShareErr('Please choose a doctor first.');
+      return;
+    }
+    setSharingKey(true);
+    setKeyShareErr(null);
+    try {
+      const res = await fetch(`${API_BASE}/access/grants`, {
+        method: 'POST',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          granteeId: selectedDocId,
+          ttl: shareTtl,
+          scope: shareScope,
+          purpose: shareScope === 'VITALS_READ'
+            ? 'Vital signs shared via Care Chat'
+            : 'Medical records shared via Care Chat',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to generate access key');
+
+      const doc = data.grantee || chatDoctors.find((d) => d.id === selectedDocId);
+      const docName = doc ? `Dr. ${doc.firstName} ${doc.lastName}` : 'Selected Doctor';
+      const scopeLabel = shareScope === 'VITALS_READ' ? 'Vital Signs' : 'Medical Records';
+      await handleSendMessage(
+        `🔑 ${scopeLabel} Access Key for ${docName}: ${data.code} (Valid: ${shareTtl}). Please click "Redeem Key" below or enter it on your Telemetry Vitals tab to unlock.`
+      );
+      setShowKeyShareBar(false);
+      onKeyShared?.();
+    } catch (err: any) {
+      setKeyShareErr(err?.message || 'Failed to share key');
+    } finally {
+      setSharingKey(false);
+    }
+  };
+
+  const handleRedeemFromChat = async (code: string) => {
+    setRedeemingCode(code);
+    try {
+      const res = await fetch(`${API_BASE}/access/redeem`, {
+        method: 'POST',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Invalid or expired key');
+      setRedeemedCodes((prev) => ({ ...prev, [code]: 'ok' }));
+      onKeyRedeemed?.();
+    } catch (err: any) {
+      setRedeemedCodes((prev) => ({ ...prev, [code]: err?.message || 'Failed to redeem' }));
+    } finally {
+      setRedeemingCode(null);
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -279,6 +394,39 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
                 }`}
               >
                 <p className="whitespace-pre-wrap">{msg.text}</p>
+                {(() => {
+                  const match = !isPatient ? msg.text.match(KEY_CODE_REGEX) : null;
+                  if (!match) return null;
+                  const keyCode = match[1];
+                  const status = redeemedCodes[keyCode];
+                  return (
+                    <div className="pt-1.5">
+                      {status === 'ok' ? (
+                        <div className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Key Redeemed &amp; Vitals Unlocked</span>
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
+                          <button
+                            type="button"
+                            onClick={() => handleRedeemFromChat(keyCode)}
+                            disabled={redeemingCode === keyCode}
+                            className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-bold shadow-md transition"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            <span>
+                              {redeemingCode === keyCode ? 'Redeeming...' : `Redeem Key (${keyCode})`}
+                            </span>
+                          </button>
+                          {status && status !== 'ok' && (
+                            <p className="text-[10px] text-rose-300">{status}</p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
                 <div className="flex items-center justify-between text-[9px] opacity-75 font-mono pt-0.5 border-t border-white/10">
                   <span className="flex items-center space-x-1">
                     <Lock className="w-2.5 h-2.5" />
@@ -293,8 +441,81 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
         <div ref={messagesEndRef} />
       </div>
 
+      {/* Patient In-Chat Doctor Key Share Panel */}
+      {isPatient && showKeyShareBar && (
+        <div className="px-4 py-3 border-t border-slate-800 bg-slate-900/95 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-emerald-300 flex items-center space-x-1.5">
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>Choose Doctor &amp; Share Access Key</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowKeyShareBar(false)}
+              className="text-[11px] text-slate-400 hover:text-white"
+            >
+              Close
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-2">
+            <select
+              value={selectedDocId}
+              onChange={(e) => setSelectedDocId(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-emerald-500"
+            >
+              <option value="">Choose preferred doctor...</option>
+              {chatDoctors.map((doc) => (
+                <option key={doc.id} value={doc.id}>
+                  Dr. {doc.firstName} {doc.lastName}{doc.specialty ? ` — ${doc.specialty}` : ''}
+                </option>
+              ))}
+            </select>
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={shareScope}
+                onChange={(e) => setShareScope(e.target.value as 'VITALS_READ' | 'RECORDS_READ')}
+                className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-white focus:outline-none focus:border-emerald-500"
+              >
+                <option value="VITALS_READ">Vital Signs</option>
+                <option value="RECORDS_READ">Full Records</option>
+              </select>
+              <select
+                value={shareTtl}
+                onChange={(e) => setShareTtl(e.target.value)}
+                className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-white focus:outline-none focus:border-emerald-500"
+              >
+                <option value="1h">1 hour</option>
+                <option value="4h">4 hours</option>
+                <option value="24h">24 hours</option>
+                <option value="72h">72 hours</option>
+              </select>
+            </div>
+          </div>
+          {keyShareErr && <p className="text-[11px] text-rose-400">{keyShareErr}</p>}
+          <button
+            type="button"
+            disabled={sharingKey || !selectedDocId}
+            onClick={handleInChatShareKey}
+            className="w-full py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center space-x-1.5 shadow-lg shadow-emerald-600/20 transition"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>{sharingKey ? 'Generating & Sending...' : 'Generate & Send Key in Chat'}</span>
+          </button>
+        </div>
+      )}
+
       {/* Quick Clinical Templates Bar */}
       <div className="px-4 py-2 border-t border-slate-800/80 bg-slate-900/40 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+        {isPatient && (
+          <button
+            type="button"
+            onClick={() => setShowKeyShareBar((v) => !v)}
+            className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 text-[11px] font-semibold whitespace-nowrap transition border border-emerald-500/40 shrink-0 flex items-center space-x-1"
+          >
+            <KeyRound className="w-3 h-3" />
+            <span>Share Key with Doctor</span>
+          </button>
+        )}
         <Sparkles className="w-3 h-3 text-cyan-400 shrink-0 mr-1" />
         {quickTemplates.map((template, i) => (
           <button

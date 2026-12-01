@@ -99,6 +99,7 @@ export default function PatientDashboard() {
   const [selectedRxForDoc, setSelectedRxForDoc] = useState<any | null>(null);
   const [show2FAModal, setShow2FAModal] = useState(false);
   const [showChatDrawer, setShowChatDrawer] = useState(false);
+  const [pendingChatMessage, setPendingChatMessage] = useState<{ id: string; text: string } | null>(null);
   const [showBookModal, setShowBookModal] = useState(false);
   const [showHealthSummaryModal, setShowHealthSummaryModal] = useState(false);
   const [selectedInvoiceToPay, setSelectedInvoiceToPay] = useState<any | null>(null);
@@ -714,9 +715,24 @@ export default function PatientDashboard() {
                     label="Share this one-time key with your doctor"
                     value={vitalsShareCode}
                   />
-                  <p className="text-[11px] text-slate-300">
-                    Give this key directly to your doctor. Your vital signs remain locked on their dashboard until they enter this key.
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <p className="text-[11px] text-slate-300">
+                      Send this key to {vitalsShareDoctorName || 'your chosen doctor'} via Care Chat so they can unlock your vital signs directly.
+                    </p>
+                    <Button
+                      variant="primary"
+                      icon={MessageSquare}
+                      onClick={() => {
+                        setPendingChatMessage({
+                          id: `key-${Date.now()}`,
+                          text: `🔑 Vital Signs Access Key for ${vitalsShareDoctorName || 'Doctor'}: ${vitalsShareCode} (Valid: ${vitalsTtl}). Please click "Redeem Key" below or enter it on your Telemetry Vitals tab to unlock my vital signs.`,
+                        });
+                        setShowChatDrawer(true);
+                      }}
+                    >
+                      Send Key to {vitalsShareDoctorName || 'Doctor'} via Chat
+                    </Button>
+                  </div>
                 </div>
               )}
             </Panel>
@@ -1776,6 +1792,9 @@ export default function PatientDashboard() {
         consultationId={`care-team-patient-${user?.id || 'default'}`}
         recipientName={`Attending Care Team (${attendingDoctorName} & Clinical Staff)`}
         recipientRole="CARE_TEAM"
+        pendingMessage={pendingChatMessage}
+        onPendingMessageSent={() => setPendingChatMessage(null)}
+        onKeyShared={() => fetchCareAccess()}
       />
 
       {/* Cancel Appointment Modal */}

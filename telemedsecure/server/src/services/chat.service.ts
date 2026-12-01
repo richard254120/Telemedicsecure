@@ -104,7 +104,14 @@ export async function canAccessChannel(user: any, channelId: string): Promise<bo
     where: { patientId, doctorId: user.id },
     select: { id: true },
   });
-  return Boolean(consult);
+  if (consult) return true;
+
+  // Clinician granted an access key by the patient?
+  const grant = await prisma.accessGrant.findFirst({
+    where: { patientId, granteeId: user.id },
+    select: { id: true },
+  });
+  return Boolean(grant);
 }
 
 export class ChatService {
@@ -343,7 +350,14 @@ export class ChatService {
         where: { patientId, status: CareTeamStatus.ACTIVE },
         select: { clinicianId: true },
       });
-      let recipientIds = Array.from(new Set(members.map((m) => m.clinicianId)));
+      const grants = await prisma.accessGrant.findMany({
+        where: { patientId, status: 'ACTIVE' },
+        select: { granteeId: true },
+      });
+      let recipientIds = Array.from(new Set([
+        ...members.map((m) => m.clinicianId),
+        ...grants.map((g) => g.granteeId),
+      ]));
 
       if (recipientIds.length === 0) {
         // Fallback: assigned doctor (or any active doctor) so the thread is never dead.
