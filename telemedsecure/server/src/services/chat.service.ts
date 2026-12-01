@@ -273,13 +273,18 @@ export class ChatService {
           orderBy: { scheduledAt: 'desc' },
           include: { doctor: true },
         });
-        if (recentConsult?.doctor) doctorUser = recentConsult.doctor;
-      }
-      if (!doctorUser) {
-        doctorUser = await prisma.user.findFirst({
-          where: { role: 'DOCTOR', isActive: true },
-          orderBy: { createdAt: 'desc' },
-        });
+        if (recentConsult?.doctor) {
+          doctorUser = recentConsult.doctor;
+        } else {
+          const activeGrant = await prisma.accessGrant.findFirst({
+            where: { patientId, status: 'ACTIVE' },
+            orderBy: { createdAt: 'desc' },
+            include: { grantee: true },
+          });
+          if (activeGrant?.grantee?.role === 'DOCTOR') {
+            doctorUser = activeGrant.grantee;
+          }
+        }
       }
 
       const nurseUser = await prisma.user.findFirst({

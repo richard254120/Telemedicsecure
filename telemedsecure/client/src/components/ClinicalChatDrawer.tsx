@@ -38,10 +38,12 @@ interface ClinicalChatDrawerProps {
   consultationId?: string;
   recipientName?: string;
   recipientRole?: string;
-  pendingMessage?: { id: string; text: string } | null;
+  pendingMessage?: { id: string; text: string; doctorName?: string } | null;
   onPendingMessageSent?: () => void;
   onKeyRedeemed?: () => void;
   onKeyShared?: () => void;
+  selectedDoctorId?: string;
+  onSelectDoctor?: (doc: { id: string; firstName: string; lastName: string; role: string; specialty?: string } | null) => void;
 }
 
 const KEY_CODE_REGEX = /\b([A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4})\b/;
@@ -55,7 +57,9 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
   pendingMessage = null,
   onPendingMessageSent,
   onKeyRedeemed,
-  onKeyShared
+  onKeyShared,
+  selectedDoctorId: externalDoctorId,
+  onSelectDoctor
 }) => {
   const { user, getAuthHeaders } = useAuth();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -63,16 +67,17 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
   const [socket, setSocket] = useState<Socket | null>(null);
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const lastSentPendingIdRef = useRef<string | null>(null);
 
-  // Patient in-chat key sharing state
+  // Patient in-chat care team selection & key sharing state (never auto-selects a default doctor)
   const [showKeyShareBar, setShowKeyShareBar] = useState(false);
   const [chatDoctors, setChatDoctors] = useState<Array<{ id: string; firstName: string; lastName: string; role: string; specialty?: string }>>([]);
-  const [selectedDocId, setSelectedDocId] = useState('');
+  const [selectedDocId, setSelectedDocId] = useState(externalDoctorId || '');
   const [shareScope, setShareScope] = useState<'VITALS_READ' | 'RECORDS_READ'>('VITALS_READ');
   const [shareTtl, setShareTtl] = useState('24h');
   const [sharingKey, setSharingKey] = useState(false);
   const [keyShareErr, setKeyShareErr] = useState<string | null>(null);
+  const [keyConsentChecked, setKeyConsentChecked] = useState(false);
+  const [pendingConsentChecked, setPendingConsentChecked] = useState(false);
 
   // Doctor inline key redemption state
   const [redeemingCode, setRedeemingCode] = useState<string | null>(null);
@@ -213,16 +218,19 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
     }
   };
 
-  // Auto-send pending message (e.g. "Send Key via Chat" from Vitals tab)
+  // Sync external selectedDoctorId when provided (e.g. from Vitals tab)
   useEffect(() => {
-    if (!isOpen || !pendingMessage || !user) return;
-    if (lastSentPendingIdRef.current === pendingMessage.id) return;
-    lastSentPendingIdRef.current = pendingMessage.id;
-    handleSendMessage(pendingMessage.text);
-    onPendingMessageSent?.();
-  }, [isOpen, pendingMessage, user]);
+    if (externalDoctorId !== undefined) {
+      setSelectedDocId(externalDoctorId);
+    }
+  }, [externalDoctorId]);
 
-  // Load doctors directory for patients when sharing keys in chat
+  // Reset consent checkbox when pendingMessage changes
+  useEffect(() => {
+    setPendingConsentChecked(false);
+  }, [pendingMessage?.id]);
+
+  // Load doctors directory for patients when choosing Care Team or sharing keys in chat
   useEffect(() => {
     if (!isOpen || !isPatient || chatDoctors.length > 0) return;
     const loadGrantees = async () => {
@@ -233,9 +241,6 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
           if (Array.isArray(data)) {
             const docs = data.filter((d: any) => d.role === 'DOCTOR');
             setChatDoctors(docs.length > 0 ? docs : data);
-            if ((docs.length > 0 || data.length > 0) && !selectedDocId) {
-              setSelectedDocId((docs[0] || data[0]).id);
-            }
           }
         }
       } catch (err) {
@@ -245,9 +250,26 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
     loadGrantees();
   }, [isOpen, isPatient]);
 
+  const selectedDoctor = chatDoctors.find((d) => d.id === selectedDocId) || null;
+  const headerDisplayName = isPatient
+    ? (selectedDoctor ? `Dr. ${selectedDoctor.firstName} ${selectedDoctor.lastName}` : 'Choose Attending Care Team')
+    : recipientName;
+
+  const handleDoctorSelection = (docId: string) => {
+    setSelectedDocId(docId);
+    setKeyConsentChecked(false);
+    setKeyShareErr(null);
+    const doc = chatDoctors.find((d) => d.id === docId) || null;
+    onSelectDoctor?.(doc);
+  };
+
   const handleInChatShareKey = async () => {
     if (!selectedDocId) {
-      setKeyShareErr('Please choose a doctor first.');
+      setKeyShareErr('Please choose an attending doctor first.');
+      return;
+    }
+    if (!keyConsentChecked) {
+      setKeyShareErr('Please confirm your consent before sending the access key.');
       return;
     }
     setSharingKey(true);
@@ -261,8 +283,8 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
           ttl: shareTtl,
           scope: shareScope,
           purpose: shareScope === 'VITALS_READ'
-            ? 'Vital signs shared via Care Chat'
-            : 'Medical records shared via Care Chat',
+            ? 'Vital signs shared via Care Chat (patient consented)'
+            : 'Medical records shared via Care Chat (patient consented)',
         }),
       });
       const data = await res.json();
@@ -272,9 +294,10 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
       const docName = doc ? `Dr. ${doc.firstName} ${doc.lastName}` : 'Selected Doctor';
       const scopeLabel = shareScope === 'VITALS_READ' ? 'Vital Signs' : 'Medical Records';
       await handleSendMessage(
-        `🔑 ${scopeLabel} Access Key for ${docName}: ${data.code} (Valid: ${shareTtl}). Please click "Redeem Key" below or enter it on your Telemetry Vitals tab to unlock.`
+        `🔑 ${scopeLabel} Access Key for ${docName}: ${data.code} (Valid: ${shareTtl} • Patient Consented). Please click "Redeem Key" below or enter it on your Telemetry Vitals tab to unlock.`
       );
       setShowKeyShareBar(false);
+      setKeyConsentChecked(false);
       onKeyShared?.();
     } catch (err: any) {
       setKeyShareErr(err?.message || 'Failed to share key');
@@ -318,7 +341,7 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
           </div>
           <div>
             <div className="flex items-center space-x-2">
-              <h4 className="text-sm font-extrabold text-white tracking-tight">{recipientName}</h4>
+              <h4 className="text-sm font-extrabold text-white tracking-tight">{headerDisplayName}</h4>
             </div>
             <div className="flex items-center space-x-1.5 text-[10px] text-cyan-400 font-mono mt-0.5">
               <Lock className="w-3 h-3 text-emerald-400" />
@@ -346,6 +369,33 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
           E2EE Active
         </span>
       </div>
+
+      {/* Patient Attending Care Team Selector (patient explicitly chooses, no default doctor) */}
+      {isPatient && (
+        <div className="px-4 py-2.5 bg-slate-900/80 border-b border-slate-800 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <label className="text-[10px] font-bold uppercase tracking-wider text-cyan-300 flex items-center space-x-1">
+              <Stethoscope className="w-3 h-3" />
+              <span>Attending Care Team</span>
+            </label>
+            {selectedDoctor?.specialty && (
+              <span className="text-[10px] text-slate-400">{selectedDoctor.specialty}</span>
+            )}
+          </div>
+          <select
+            value={selectedDocId}
+            onChange={(e) => handleDoctorSelection(e.target.value)}
+            className="w-full px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-cyan-500"
+          >
+            <option value="">Choose your attending doctor / care team...</option>
+            {chatDoctors.map((doc) => (
+              <option key={doc.id} value={doc.id}>
+                Dr. {doc.firstName} {doc.lastName}{doc.specialty ? ` — ${doc.specialty}` : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* Messages Scroll Area */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
@@ -441,17 +491,73 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
         <div ref={messagesEndRef} />
       </div>
 
+      {/* Pending Key Message Consent Confirmation (when triggered from Vitals tab) */}
+      {isPatient && pendingMessage && (
+        <div className="px-4 py-3 border-t border-amber-500/40 bg-amber-950/30 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-amber-300 flex items-center space-x-1.5">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Consent Required Before Sending Key</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingConsentChecked(false);
+                onPendingMessageSent?.();
+              }}
+              className="text-[11px] text-slate-400 hover:text-white"
+            >
+              Cancel
+            </button>
+          </div>
+          <p className="text-[11px] text-slate-300 bg-slate-950/70 p-2 rounded-lg border border-slate-800 font-mono break-all">
+            {pendingMessage.text}
+          </p>
+          <label className="flex items-start space-x-2 text-[11px] text-slate-200 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={pendingConsentChecked}
+              onChange={(e) => setPendingConsentChecked(e.target.checked)}
+              className="mt-0.5 rounded border-slate-600 bg-slate-950 text-emerald-500 focus:ring-emerald-500"
+            />
+            <span>
+              I consent to send this access key in Care Chat to{' '}
+              <strong className="text-white">
+                {pendingMessage.doctorName || (selectedDoctor ? `Dr. ${selectedDoctor.firstName} ${selectedDoctor.lastName}` : 'my chosen doctor')}
+              </strong>
+              , allowing them to unlock and view my encrypted vital signs.
+            </span>
+          </label>
+          <button
+            type="button"
+            disabled={!pendingConsentChecked}
+            onClick={() => {
+              handleSendMessage(pendingMessage.text);
+              setPendingConsentChecked(false);
+              onPendingMessageSent?.();
+            }}
+            className="w-full py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center space-x-1.5 shadow-lg shadow-emerald-600/20 transition"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>Confirm Consent &amp; Send Key in Chat</span>
+          </button>
+        </div>
+      )}
+
       {/* Patient In-Chat Doctor Key Share Panel */}
       {isPatient && showKeyShareBar && (
         <div className="px-4 py-3 border-t border-slate-800 bg-slate-900/95 space-y-2.5">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold text-emerald-300 flex items-center space-x-1.5">
               <KeyRound className="w-3.5 h-3.5" />
-              <span>Choose Doctor &amp; Share Access Key</span>
+              <span>Share Access Key with Chosen Doctor</span>
             </span>
             <button
               type="button"
-              onClick={() => setShowKeyShareBar(false)}
+              onClick={() => {
+                setShowKeyShareBar(false);
+                setKeyConsentChecked(false);
+              }}
               className="text-[11px] text-slate-400 hover:text-white"
             >
               Close
@@ -460,7 +566,7 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
           <div className="grid grid-cols-1 gap-2">
             <select
               value={selectedDocId}
-              onChange={(e) => setSelectedDocId(e.target.value)}
+              onChange={(e) => handleDoctorSelection(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-emerald-500"
             >
               <option value="">Choose preferred doctor...</option>
@@ -473,7 +579,10 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <select
                 value={shareScope}
-                onChange={(e) => setShareScope(e.target.value as 'VITALS_READ' | 'RECORDS_READ')}
+                onChange={(e) => {
+                  setShareScope(e.target.value as 'VITALS_READ' | 'RECORDS_READ');
+                  setKeyConsentChecked(false);
+                }}
                 className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-white focus:outline-none focus:border-emerald-500"
               >
                 <option value="VITALS_READ">Vital Signs</option>
@@ -491,15 +600,32 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
               </select>
             </div>
           </div>
+          <label className="flex items-start space-x-2 text-[11px] text-slate-300 cursor-pointer select-none p-2 rounded-xl bg-slate-950/70 border border-slate-800">
+            <input
+              type="checkbox"
+              checked={keyConsentChecked}
+              onChange={(e) => setKeyConsentChecked(e.target.checked)}
+              className="mt-0.5 rounded border-slate-600 bg-slate-950 text-emerald-500 focus:ring-emerald-500"
+            />
+            <span>
+              I consent to share my encrypted{' '}
+              <strong className="text-white">{shareScope === 'VITALS_READ' ? 'Vital Signs' : 'Medical Records'}</strong>{' '}
+              access key with{' '}
+              <strong className="text-emerald-300">
+                {selectedDoctor ? `Dr. ${selectedDoctor.firstName} ${selectedDoctor.lastName}` : 'the selected doctor'}
+              </strong>{' '}
+              for {shareTtl}. I can revoke or burn this key at any time.
+            </span>
+          </label>
           {keyShareErr && <p className="text-[11px] text-rose-400">{keyShareErr}</p>}
           <button
             type="button"
-            disabled={sharingKey || !selectedDocId}
+            disabled={sharingKey || !selectedDocId || !keyConsentChecked}
             onClick={handleInChatShareKey}
-            className="w-full py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center space-x-1.5 shadow-lg shadow-emerald-600/20 transition"
+            className="w-full py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center space-x-1.5 shadow-lg shadow-emerald-600/20 transition"
           >
             <KeyRound className="w-3.5 h-3.5" />
-            <span>{sharingKey ? 'Generating & Sending...' : 'Generate & Send Key in Chat'}</span>
+            <span>{sharingKey ? 'Generating & Sending...' : 'Consent & Send Key in Chat'}</span>
           </button>
         </div>
       )}

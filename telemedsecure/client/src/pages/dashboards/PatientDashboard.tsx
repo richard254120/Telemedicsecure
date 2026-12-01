@@ -99,7 +99,8 @@ export default function PatientDashboard() {
   const [selectedRxForDoc, setSelectedRxForDoc] = useState<any | null>(null);
   const [show2FAModal, setShow2FAModal] = useState(false);
   const [showChatDrawer, setShowChatDrawer] = useState(false);
-  const [pendingChatMessage, setPendingChatMessage] = useState<{ id: string; text: string } | null>(null);
+  const [selectedChatDoctorId, setSelectedChatDoctorId] = useState('');
+  const [pendingChatMessage, setPendingChatMessage] = useState<{ id: string; text: string; doctorName?: string } | null>(null);
   const [showBookModal, setShowBookModal] = useState(false);
   const [showHealthSummaryModal, setShowHealthSummaryModal] = useState(false);
   const [selectedInvoiceToPay, setSelectedInvoiceToPay] = useState<any | null>(null);
@@ -170,7 +171,7 @@ export default function PatientDashboard() {
   };
 
   const handleShareVitalsWithDoctor = async () => {
-    const targetDocId = vitalsDoctorId || doctorsList[0]?.id || '';
+    const targetDocId = vitalsDoctorId;
     if (!targetDocId) {
       setActionMessage('Please choose your preferred doctor first.');
       return;
@@ -652,7 +653,7 @@ export default function PatientDashboard() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                 <Field label="Preferred Doctor" className="sm:col-span-2">
                   <select
-                    value={vitalsDoctorId || doctorsList[0]?.id || ''}
+                    value={vitalsDoctorId}
                     onChange={(e) => setVitalsDoctorId(e.target.value)}
                     className={INPUT_CLASS}
                   >
@@ -686,7 +687,7 @@ export default function PatientDashboard() {
                   icon={KeyRound}
                   onClick={handleShareVitalsWithDoctor}
                   busy={vitalsShareBusy}
-                  disabled={myVitals.length === 0 || !(vitalsDoctorId || doctorsList[0]?.id)}
+                  disabled={myVitals.length === 0 || !vitalsDoctorId}
                 >
                   Send Vitals & Generate Key
                 </Button>
@@ -723,9 +724,11 @@ export default function PatientDashboard() {
                       variant="primary"
                       icon={MessageSquare}
                       onClick={() => {
+                        if (vitalsDoctorId) setSelectedChatDoctorId(vitalsDoctorId);
                         setPendingChatMessage({
                           id: `key-${Date.now()}`,
-                          text: `🔑 Vital Signs Access Key for ${vitalsShareDoctorName || 'Doctor'}: ${vitalsShareCode} (Valid: ${vitalsTtl}). Please click "Redeem Key" below or enter it on your Telemetry Vitals tab to unlock my vital signs.`,
+                          doctorName: vitalsShareDoctorName || undefined,
+                          text: `🔑 Vital Signs Access Key for ${vitalsShareDoctorName || 'Doctor'}: ${vitalsShareCode} (Valid: ${vitalsTtl} • Patient Consented). Please click "Redeem Key" below or enter it on your Telemetry Vitals tab to unlock my vital signs.`,
                         });
                         setShowChatDrawer(true);
                       }}
@@ -1790,8 +1793,10 @@ export default function PatientDashboard() {
         isOpen={showChatDrawer}
         onClose={() => setShowChatDrawer(false)}
         consultationId={`care-team-patient-${user?.id || 'default'}`}
-        recipientName={`Attending Care Team (${attendingDoctorName} & Clinical Staff)`}
+        recipientName="Choose Attending Care Team"
         recipientRole="CARE_TEAM"
+        selectedDoctorId={selectedChatDoctorId}
+        onSelectDoctor={(doc) => setSelectedChatDoctorId(doc ? doc.id : '')}
         pendingMessage={pendingChatMessage}
         onPendingMessageSent={() => setPendingChatMessage(null)}
         onKeyShared={() => fetchCareAccess()}
