@@ -1875,6 +1875,12 @@ export default function PatientDashboard() {
           <button
             type="button"
             onClick={() => {
+              if (incomingChatToast.channelId?.startsWith('dm_')) {
+                const parts = incomingChatToast.channelId.slice(3).split('__');
+                if (parts[1]) setSelectedChatDoctorId(parts[1]);
+              } else if (incomingChatToast.senderId) {
+                setSelectedChatDoctorId(incomingChatToast.senderId);
+              }
               setUnreadChatCount(0);
               setIncomingChatToast(null);
               setShowChatDrawer(true);
@@ -1886,11 +1892,11 @@ export default function PatientDashboard() {
         </div>
       )}
 
-      {/* Real-Time Encrypted Clinical Care Chat Drawer */}
+      {/* Real-Time Encrypted Clinical Care Chat Drawer (1-on-1 per chosen clinician) */}
       <ClinicalChatDrawer
         isOpen={showChatDrawer}
         onClose={() => setShowChatDrawer(false)}
-        consultationId={`care-team-patient-${user?.id || 'default'}`}
+        consultationId={selectedChatDoctorId && user?.id ? `dm_${user.id}__${selectedChatDoctorId}` : ''}
         recipientName="Choose Attending Care Team"
         recipientRole="CARE_TEAM"
         selectedDoctorId={selectedChatDoctorId}

@@ -57,11 +57,21 @@ function rowToMessage(m: {
   };
 }
 
+function parseDirectChannel(channelId: string): { patientId: string; clinicianId: string } | null {
+  if (!channelId.startsWith('dm_')) return null;
+  const parts = channelId.slice(3).split('__');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  return { patientId: parts[0], clinicianId: parts[1] };
+}
+
 /**
- * Resolve the patient a channel belongs to (care-team or consultation channel).
+ * Resolve the patient a channel belongs to (direct 1-on-1, care-team, or consultation channel).
  * Returns null for non-patient-scoped (e.g. station) channels.
  */
 async function resolveChannelPatientId(channelId: string): Promise<string | null> {
+  const dm = parseDirectChannel(channelId);
+  if (dm) return dm.patientId;
+
   if (channelId.startsWith('care-team-patient-')) {
     return channelId.replace('care-team-patient-', '');
   }
@@ -78,11 +88,19 @@ async function resolveChannelPatientId(channelId: string): Promise<string | null
 
 /**
  * Channel access control. Station / general channels are unrestricted for
- * signed-in staff, but patient-scoped care-team and consultation channels are
- * limited to the patient, admins, the assigned doctor, and active team members.
+ * signed-in staff, `dm_<patientId>__<clinicianId>` channels are strictly private
+ * 1-on-1 WhatsApp-style threads between that patient and that specific clinician,
+ * and care-team / consultation channels are limited to the patient and care team.
  */
 export async function canAccessChannel(user: any, channelId: string): Promise<boolean> {
   if (!user) return false;
+  const dm = parseDirectChannel(channelId);
+  if (dm) {
+    if (user.role === Role.ADMIN) return true;
+    if (user.role === Role.PATIENT) return user.id === dm.patientId;
+    return user.id === dm.clinicianId;
+  }
+
   if (!channelId.startsWith('care-team-patient-') && !channelId.startsWith('consultation-')) {
     return true; // non patient-scoped channel
   }
@@ -243,48 +261,59 @@ export class ChatService {
    */
   private async fanOutChatNotification(channelId: string, message: ClinicalChatMessage) {
     try {
-      const patientId = await resolveChannelPatientId(channelId);
-      if (!patientId) return;
+      const dm = parseDirectChannel(channelId);
+      let patientId: string | null = null;
+      const recipientSet = new Set<string>();
 
-      const [members, grants, consults, vitalsNurses] = await Promise.all([
-        prisma.careTeamMembership.findMany({
-          where: { patientId, status: CareTeamStatus.ACTIVE },
-          select: { clinicianId: true },
-        }),
-        prisma.accessGrant.findMany({
-          where: { patientId, status: 'ACTIVE' },
-          select: { granteeId: true },
-        }),
-        prisma.consultation.findMany({
-          where: { patientId },
-          select: { doctorId: true },
-        }),
-        prisma.vitalSign.findMany({
-          where: { patientId, capturedById: { not: null } },
-          select: { capturedById: true },
-        }),
-      ]);
+      if (dm) {
+        // Strict 1-on-1 direct thread: only notify the other participant (never leak to other doctors/nurses)
+        patientId = dm.patientId;
+        if (message.senderId !== dm.patientId) recipientSet.add(dm.patientId);
+        if (message.senderId !== dm.clinicianId) recipientSet.add(dm.clinicianId);
+      } else {
+        patientId = await resolveChannelPatientId(channelId);
+        if (!patientId) return;
 
-      const recipientSet = new Set<string>([
-        patientId,
-        ...members.map((m) => m.clinicianId),
-        ...grants.map((g) => g.granteeId),
-        ...consults.map((c) => c.doctorId),
-        ...vitalsNurses.map((v) => v.capturedById!).filter(Boolean),
-      ]);
+        const [members, grants, consults, vitalsNurses] = await Promise.all([
+          prisma.careTeamMembership.findMany({
+            where: { patientId, status: CareTeamStatus.ACTIVE },
+            select: { clinicianId: true },
+          }),
+          prisma.accessGrant.findMany({
+            where: { patientId, status: 'ACTIVE' },
+            select: { granteeId: true },
+          }),
+          prisma.consultation.findMany({
+            where: { patientId },
+            select: { doctorId: true },
+          }),
+          prisma.vitalSign.findMany({
+            where: { patientId, capturedById: { not: null } },
+            select: { capturedById: true },
+          }),
+        ]);
 
-      // Remove sender so they don't notify themselves
-      recipientSet.delete(message.senderId);
+        [
+          patientId,
+          ...members.map((m) => m.clinicianId),
+          ...grants.map((g) => g.granteeId),
+          ...consults.map((c) => c.doctorId),
+          ...vitalsNurses.map((v) => v.capturedById!).filter(Boolean),
+        ].forEach((id) => recipientSet.add(id));
 
-      // If no nurses are linked to this patient yet and a patient/doctor messaged, include active nurses
-      if (vitalsNurses.length === 0) {
-        const activeNurses = await prisma.user.findMany({
-          where: { role: 'NURSE', isActive: true },
-          select: { id: true },
-          take: 5,
-        });
-        for (const n of activeNurses) {
-          if (n.id !== message.senderId) recipientSet.add(n.id);
+        // Remove sender so they don't notify themselves
+        recipientSet.delete(message.senderId);
+
+        // If no nurses are linked to this patient yet and a patient/doctor messaged, include active nurses
+        if (vitalsNurses.length === 0) {
+          const activeNurses = await prisma.user.findMany({
+            where: { role: 'NURSE', isActive: true },
+            select: { id: true },
+            take: 5,
+          });
+          for (const n of activeNurses) {
+            if (n.id !== message.senderId) recipientSet.add(n.id);
+          }
         }
       }
 

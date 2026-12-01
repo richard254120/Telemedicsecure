@@ -1158,7 +1158,7 @@ export default function NurseDashboard() {
           <ClinicalChatDrawer
             isOpen={showChatDrawer}
             onClose={() => setShowChatDrawer(false)}
-            consultationId={resolvedPatientId ? `care-team-patient-${resolvedPatientId}` : 'general-clinical-channel'}
+            consultationId={resolvedPatientId && user?.id ? `dm_${resolvedPatientId}__${user.id}` : 'general-clinical-channel'}
             recipientName={chatPatient ? `${chatPatient.firstName} ${chatPatient.lastName} (Care Channel)` : 'Attending Care Team & Triage'}
             recipientRole="NURSE"
             patientsList={patients}

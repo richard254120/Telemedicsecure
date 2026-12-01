@@ -95,6 +95,7 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
 
   // Quick Templates based on role
   const isPatient = user?.role === 'PATIENT';
+  const hasRecipientSelected = !isPatient || Boolean(selectedDocId);
   const quickTemplates = isPatient
     ? [
         'Requesting prescription refill',
@@ -111,7 +112,7 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
 
   // Merge newly incoming messages without losing optimistic or already-rendered chats
   const syncIncomingMessages = async (opts?: { initial?: boolean; manual?: boolean }) => {
-    if (!isOpen) return;
+    if (!isOpen || !consultationId || (isPatient && !selectedDocId)) return;
     if (opts?.initial) setLoading(true);
     if (opts?.manual) setRefreshing(true);
     try {
@@ -148,9 +149,15 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
     }
   };
 
-  // 1. Fetch persistent history on open or channel change
+  // 1. Fetch persistent history on open or channel change (clear previous thread immediately like WhatsApp)
   useEffect(() => {
     if (!isOpen) return;
+    setMessages([]);
+    setTypingPeer(null);
+    if (!consultationId || (isPatient && !selectedDocId)) {
+      setSocketConnected(false);
+      return;
+    }
 
     let isMounted = true;
     syncIncomingMessages({ initial: true });
@@ -222,12 +229,12 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
 
   // Auto-refresh interval that keeps appending newly incoming chats in real time (Patient, Doctor, Nurse, Staff)
   useEffect(() => {
-    if (!isOpen || !autoRefresh) return;
+    if (!isOpen || !autoRefresh || !consultationId || (isPatient && !selectedDocId)) return;
     const timer = setInterval(() => {
       syncIncomingMessages({ initial: false, manual: false });
     }, 2500);
     return () => clearInterval(timer);
-  }, [isOpen, autoRefresh, consultationId]);
+  }, [isOpen, autoRefresh, consultationId, isPatient, selectedDocId]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -297,8 +304,7 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data)) {
-            const docs = data.filter((d: any) => d.role === 'DOCTOR');
-            setChatDoctors(docs.length > 0 ? docs : data);
+            setChatDoctors(data);
           }
         }
       } catch (err) {
@@ -309,8 +315,10 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
   }, [isOpen, isPatient]);
 
   const selectedDoctor = chatDoctors.find((d) => d.id === selectedDocId) || null;
+  const formatClinicianLabel = (c: { firstName: string; lastName: string; role: string }) =>
+    c.role === 'DOCTOR' ? `Dr. ${c.firstName} ${c.lastName}` : `Nurse ${c.firstName} ${c.lastName}`;
   const headerDisplayName = isPatient
-    ? (selectedDoctor ? `Dr. ${selectedDoctor.firstName} ${selectedDoctor.lastName}` : 'Choose Attending Care Team')
+    ? (selectedDoctor ? formatClinicianLabel(selectedDoctor) : 'Choose Attending Care Team')
     : recipientName;
 
   const handleDoctorSelection = (docId: string) => {
@@ -496,10 +504,10 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
             onChange={(e) => handleDoctorSelection(e.target.value)}
             className="w-full px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-cyan-500"
           >
-            <option value="">Choose your attending doctor / care team...</option>
+            <option value="">Choose your attending doctor or nurse...</option>
             {chatDoctors.map((doc) => (
               <option key={doc.id} value={doc.id}>
-                Dr. {doc.firstName} {doc.lastName}{doc.specialty ? ` — ${doc.specialty}` : ''}
+                {formatClinicianLabel(doc)}{doc.specialty ? ` — ${doc.specialty}` : ` (${doc.role})`}
               </option>
             ))}
           </select>
@@ -508,6 +516,18 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
 
       {/* Messages Scroll Area */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
+        {isPatient && !selectedDocId ? (
+          <div className="p-6 my-6 rounded-2xl bg-slate-900/70 border border-slate-800 text-center space-y-2.5">
+            <div className="w-10 h-10 mx-auto rounded-2xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-300">
+              <Stethoscope className="w-5 h-5" />
+            </div>
+            <h5 className="text-xs font-bold text-white">Select a Doctor or Nurse to Chat</h5>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Your conversations are private 1-on-1 threads. Only the person you select above can see the messages and access keys you send here.
+            </p>
+          </div>
+        ) : (
+          <>
         {loading && messages.length === 0 && (
           <div className="p-8 text-center text-xs text-slate-400 flex flex-col items-center justify-center space-y-2">
             <div className="w-5 h-5 border-2 border-cyan-500 border-t-transparent rounded-full animate-spin" />
@@ -598,6 +618,8 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
           );
         })}
         <div ref={messagesEndRef} />
+          </>
+        )}
       </div>
 
       {/* Pending Key Message Consent Confirmation (when triggered from Vitals tab) */}
@@ -789,6 +811,7 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
           <input
             type="text"
             value={inputText}
+            disabled={isPatient && !selectedDocId}
             onChange={e => {
               const val = e.target.value;
               setInputText(val);
@@ -815,7 +838,7 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
           />
           <button
             type="submit"
-            disabled={!inputText.trim()}
+            disabled={!inputText.trim() || (isPatient && !selectedDocId)}
             className="p-2.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 disabled:opacity-40 text-white transition shadow-lg shadow-cyan-600/20 flex items-center justify-center shrink-0"
           >
             <Send className="w-4 h-4" />

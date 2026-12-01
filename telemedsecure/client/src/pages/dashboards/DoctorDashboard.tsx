@@ -3331,7 +3331,7 @@ export default function DoctorDashboard() {
           <ClinicalChatDrawer
             isOpen={showChatDrawer}
             onClose={() => setShowChatDrawer(false)}
-            consultationId={chatPatientId ? `care-team-patient-${chatPatientId}` : 'general-clinical-channel'}
+            consultationId={chatPatientId && user?.id ? `dm_${chatPatientId}__${user.id}` : 'general-clinical-channel'}
             recipientName={chatPatient ? `${chatPatient.firstName} ${chatPatient.lastName} (Patient)` : "Attending Care Team Channel"}
             recipientRole="PATIENT"
             patientsList={mergedPatients}
