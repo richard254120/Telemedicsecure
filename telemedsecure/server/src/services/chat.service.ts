@@ -162,7 +162,10 @@ export class ChatService {
    */
   async getChannelMessages(channelId: string): Promise<ClinicalChatMessage[]> {
     const rows = await prisma.chatMessage.findMany({
-      where: { channelId },
+      where: {
+        channelId,
+        senderId: { not: 'care-team-lead' },
+      },
       orderBy: { createdAt: 'asc' },
     });
 
@@ -230,125 +233,8 @@ export class ChatService {
 
     // Real-time notification dispatch across Patient <-> Doctor <-> Nurse
     this.fanOutChatNotification(channelId, newMsg).catch(console.error);
-    if (message.senderRole === 'PATIENT') {
-      this.triggerCareTeamTriageResponse(channelId, message.text, message.senderName).catch(console.error);
-    }
 
     return newMsg;
-  }
-
-  /**
-   * Persist + broadcast an assistant/system care-team reply.
-   */
-  private async appendChannelMessage(
-    channelId: string,
-    data: { senderId: string; senderName: string; senderRole: string; text: string }
-  ): Promise<ClinicalChatMessage> {
-    const row = await prisma.chatMessage.create({
-      data: {
-        channelId,
-        senderId: data.senderId,
-        senderName: data.senderName,
-        senderRole: data.senderRole,
-        body: data.text,
-        encrypted: true,
-      },
-    });
-    const msg = rowToMessage(row);
-    const io = getIO();
-    if (io) {
-      io.to(channelId).emit('chat-message', msg);
-    }
-    return msg;
-  }
-
-  /**
-   * Intelligently dispatches care team triage guidance using actual clinical staff from the database
-   */
-  private async triggerCareTeamTriageResponse(channelId: string, patientText: string, patientName: string) {
-    const lower = patientText.toLowerCase();
-
-    let doctorName = 'Attending Physician';
-    let nurseName = 'On-Duty Triage Nurse';
-    let pharmacistName = 'Clinical Pharmacist';
-
-    try {
-      const patientId = await resolveChannelPatientId(channelId);
-
-      let doctorUser: any = null;
-      if (patientId) {
-        const recentConsult = await prisma.consultation.findFirst({
-          where: { patientId },
-          orderBy: { scheduledAt: 'desc' },
-          include: { doctor: true },
-        });
-        if (recentConsult?.doctor) {
-          doctorUser = recentConsult.doctor;
-        } else {
-          const activeGrant = await prisma.accessGrant.findFirst({
-            where: { patientId, status: 'ACTIVE' },
-            orderBy: { createdAt: 'desc' },
-            include: { grantee: true },
-          });
-          if (activeGrant?.grantee?.role === 'DOCTOR') {
-            doctorUser = activeGrant.grantee;
-          }
-        }
-      }
-
-      const nurseUser = await prisma.user.findFirst({
-        where: { role: 'NURSE', isActive: true },
-        orderBy: { createdAt: 'desc' },
-      });
-      const pharmacistUser = await prisma.user.findFirst({
-        where: { role: 'PHARMACIST', isActive: true },
-        orderBy: { createdAt: 'desc' },
-      });
-
-      if (doctorUser) doctorName = `Dr. ${doctorUser.firstName} ${doctorUser.lastName}`;
-      if (nurseUser) nurseName = `Nurse ${nurseUser.firstName} ${nurseUser.lastName}`;
-      if (pharmacistUser) pharmacistName = `Pharmacist ${pharmacistUser.firstName} ${pharmacistUser.lastName}`;
-    } catch (err) {
-      console.error('Error fetching clinical care team staff from DB for chat triage:', err);
-    }
-
-    const patientFirstName = (patientName || 'Patient').trim().split(' ')[0];
-
-    let replyText =
-      `Thank you ${patientFirstName}, your message has been encrypted and routed to your Attending Care Team. ${doctorName} and ${nurseName} have been notified.`;
-    let triageRole = 'CARE_TEAM';
-    let authorName = `${nurseName} (Clinical Triage)`;
-
-    if (lower.includes('chest pain') || lower.includes('shortness of breath') || lower.includes('breathing')) {
-      replyText =
-        `⚠️ URGENT CLINICAL NOTICE: If you are experiencing acute chest pressure, sudden shortness of breath, or dizziness, please immediately call 911 or proceed to the nearest emergency facility. Critical priority notification has been transmitted to ${doctorName}.`;
-      authorName = 'Emergency Virtual Triage';
-      triageRole = 'TRIAGE_OFFICER';
-    } else if (lower.includes('prescription') || lower.includes('refill') || lower.includes('pharmacy') || lower.includes('medication')) {
-      replyText =
-        `Pharmacy & Therapeutics Notice: Your medication query has been forwarded to ${pharmacistName} and ${doctorName} for electronic review. You will receive an SMS alert once approved.`;
-      authorName = `${pharmacistName} (Clinical Pharmacy)`;
-      triageRole = 'PHARMACIST';
-    } else if (lower.includes('fever') || lower.includes('temp') || lower.includes('bp') || lower.includes('vitals') || lower.includes('pain')) {
-      replyText =
-        `Triage Alert Received: Your biometric symptoms have been registered in your clinical telemetry file. Please continue logging vitals in the Vitals tab. ${nurseName} is reviewing your acuity score.`;
-      authorName = `${nurseName} (Triage)`;
-      triageRole = 'NURSE';
-    } else if (lower.includes('call') || lower.includes('video') || lower.includes('doctor')) {
-      replyText =
-        `${doctorName} is on clinical duty. You can join the secure zero-knowledge video room directly using the 'Join Video Call' button on your dashboard.`;
-      authorName = `${doctorName}, MD`;
-      triageRole = 'DOCTOR';
-    }
-
-    setTimeout(() => {
-      this.appendChannelMessage(channelId, {
-        senderId: 'care-team-lead',
-        senderName: authorName,
-        senderRole: triageRole,
-        text: replyText,
-      }).catch(console.error);
-    }, 1200);
   }
 
   /**
