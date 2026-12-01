@@ -115,8 +115,26 @@ export default function NurseDashboard() {
     socket.on('consultation-call-alert', () => fetchNurseData());
     socket.on('notification', () => fetchNurseData());
 
+    // Auto-sync incoming chat notifications every 4 seconds even when drawer is closed
+    const syncChatNotifications = async () => {
+      try {
+        const res = await fetch(`${API_BASE}/chat/notifications`, { headers: getAuthHeaders() });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            const unread = data.filter((n: any) => !n.read);
+            if (!showChatDrawer) setUnreadChatCount(unread.length);
+          }
+        }
+      } catch {
+        // silent fallback
+      }
+    };
+    const autoSyncTimer = setInterval(syncChatNotifications, 4000);
+
     return () => {
       socket.disconnect();
+      clearInterval(autoSyncTimer);
     };
   }, [user?.id, showChatDrawer]);
 

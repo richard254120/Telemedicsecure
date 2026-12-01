@@ -419,11 +419,11 @@ export default function DoctorDashboard() {
       }
     });
 
-    // Heartbeat auto-sync every 8 seconds so doctor command center never needs manual refresh
+    // Heartbeat auto-sync every 4 seconds so doctor command center & chats never need manual refresh
     const autoSyncInterval = setInterval(() => {
       fetchDoctorData(true);
       fetchNotifications();
-    }, 8000);
+    }, 4000);
 
     return () => {
       socket.disconnect();
@@ -1084,7 +1084,9 @@ export default function DoctorDashboard() {
           </div>
         )}
       </div>
-      <Button variant="ghost" icon={MessageSquare} onClick={() => setShowChatDrawer(true)}>Care Chat</Button>
+      <Button variant="ghost" icon={MessageSquare} onClick={() => setShowChatDrawer(true)}>
+        Care Chat{Object.values(unreadPatientsMap).reduce((a, b) => a + b, 0) > 0 ? ` (${Object.values(unreadPatientsMap).reduce((a, b) => a + b, 0)})` : ''}
+      </Button>
       <Button variant="primary" icon={Pill} onClick={() => setShowPrescribeModal(true)}>e-Prescribe (EPCS)</Button>
       <Button variant="success" icon={Calendar} onClick={() => setShowScheduleModal(true)}>Schedule Call</Button>
     </>
@@ -3310,16 +3312,34 @@ export default function DoctorDashboard() {
       )}
 
       {/* Real-Time Encrypted Clinical Care Chat Drawer */}
-      <ClinicalChatDrawer
-        isOpen={showChatDrawer}
-        onClose={() => setShowChatDrawer(false)}
-        consultationId={`care-team-patient-${activePatient ? activePatient.id : (patients[0]?.id || 'general-clinical-channel')}`}
-        recipientName={activePatient ? `${activePatient.firstName} ${activePatient.lastName} (Patient)` : "Attending Care Team Channel"}
-        recipientRole="PATIENT"
-        patientsList={patients}
-        onSelectPatientChannel={(pid) => setSelectedPatientId(pid)}
-        onKeyRedeemed={() => fetchDoctorData()}
-      />
+      {(() => {
+        const chatPatientId = selectedPatientId || activePatient?.id || patients[0]?.id || '';
+        const chatPatient = patients.find((p) => p.id === chatPatientId) || activePatient;
+        // Include any patient from incoming notifications who may not be in the consultation patients list yet
+        const mergedPatients: Array<{ id: string; firstName: string; lastName: string }> = patients.map((p) => ({
+          id: p.id,
+          firstName: p.firstName,
+          lastName: p.lastName,
+        }));
+        notifications.forEach((n: any) => {
+          if (n.patientId && !mergedPatients.some((p) => p.id === n.patientId)) {
+            const parts = (n.patientName || 'Patient').split(' ');
+            mergedPatients.push({ id: n.patientId, firstName: parts[0] || 'Patient', lastName: parts.slice(1).join(' ') || '' });
+          }
+        });
+        return (
+          <ClinicalChatDrawer
+            isOpen={showChatDrawer}
+            onClose={() => setShowChatDrawer(false)}
+            consultationId={chatPatientId ? `care-team-patient-${chatPatientId}` : 'general-clinical-channel'}
+            recipientName={chatPatient ? `${chatPatient.firstName} ${chatPatient.lastName} (Patient)` : "Attending Care Team Channel"}
+            recipientRole="PATIENT"
+            patientsList={mergedPatients}
+            onSelectPatientChannel={(pid) => setSelectedPatientId(pid)}
+            onKeyRedeemed={() => fetchDoctorData()}
+          />
+        );
+      })()}
 
     </>
   );

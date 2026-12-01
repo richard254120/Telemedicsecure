@@ -175,8 +175,25 @@ export default function PatientDashboard() {
     socket.on('consultation-started', () => fetchPatientData());
     socket.on('consultation-ended', () => fetchPatientData());
 
+    // Auto-sync incoming chat notifications every 4 seconds even when drawer is closed
+    const syncChatNotifications = async () => {
+      try {
+        const res = await fetch(`${API_BASE}/chat/notifications`, { headers: getAuthHeaders() });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data) && !showChatDrawer) {
+            setUnreadChatCount(data.filter((n: any) => !n.read).length);
+          }
+        }
+      } catch {
+        // silent fallback
+      }
+    };
+    const autoSyncTimer = setInterval(syncChatNotifications, 4000);
+
     return () => {
       socket.disconnect();
+      clearInterval(autoSyncTimer);
     };
   }, [user?.id, showChatDrawer]);
 

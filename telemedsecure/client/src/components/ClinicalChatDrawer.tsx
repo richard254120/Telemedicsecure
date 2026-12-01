@@ -220,12 +220,12 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
     };
   }, [isOpen, consultationId, user]);
 
-  // Auto-refresh interval that keeps appending newly incoming chats in real time
+  // Auto-refresh interval that keeps appending newly incoming chats in real time (Patient, Doctor, Nurse, Staff)
   useEffect(() => {
     if (!isOpen || !autoRefresh) return;
     const timer = setInterval(() => {
       syncIncomingMessages({ initial: false, manual: false });
-    }, 3000);
+    }, 2500);
     return () => clearInterval(timer);
   }, [isOpen, autoRefresh, consultationId]);
 
