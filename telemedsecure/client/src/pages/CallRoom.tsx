@@ -43,6 +43,15 @@ const ICE_SERVERS: RTCConfiguration = {
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
+    {
+      urls: [
+        'turn:openrelay.metered.ca:80',
+        'turn:openrelay.metered.ca:443',
+        'turn:openrelay.metered.ca:443?transport=tcp',
+      ],
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
   ],
   iceCandidatePoolSize: 10,
 };
@@ -56,9 +65,11 @@ export default function CallRoom() {
   const [socket, setSocket] = useState<Socket | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream>(new MediaStream());
   const [hasRemoteStream, setHasRemoteStream] = useState<boolean>(false);
   const [peerConnected, setPeerConnected] = useState<boolean>(false);
   const [callStatus, setCallStatus] = useState<'INITIALIZING' | 'WAITING_FOR_PEER' | 'CONNECTED' | 'DISCONNECTED'>('INITIALIZING');
+  const [iceDebugState, setIceDebugState] = useState<string>('initializing');
 
   // Video Element Refs
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -144,17 +155,15 @@ export default function CallRoom() {
     }
 
     // Handle remote track reception
-    const remoteStream = new MediaStream();
     pc.ontrack = (event) => {
       console.log('[WebRTC] Received remote track:', event.track.kind);
-      const streamToUse = event.streams && event.streams[0] ? event.streams[0] : remoteStream;
-      if (!event.streams || !event.streams[0]) {
-        remoteStream.addTrack(event.track);
+      if (event.streams && event.streams[0]) {
+        remoteStreamRef.current = event.streams[0];
+      } else {
+        remoteStreamRef.current.addTrack(event.track);
       }
       if (remoteVideoRef.current) {
-        if (remoteVideoRef.current.srcObject !== streamToUse) {
-          remoteVideoRef.current.srcObject = streamToUse;
-        }
+        remoteVideoRef.current.srcObject = remoteStreamRef.current;
         remoteVideoRef.current.play().catch(() => {});
       }
       setHasRemoteStream(true);
@@ -174,6 +183,7 @@ export default function CallRoom() {
 
     pc.oniceconnectionstatechange = () => {
       console.log('[WebRTC] ICE connection state:', pc.iceConnectionState);
+      setIceDebugState(pc.iceConnectionState);
       if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
         setPeerConnected(true);
         setCallStatus('CONNECTED');
@@ -198,11 +208,24 @@ export default function CallRoom() {
     return pc;
   };
 
+  // Ensure remoteVideoRef always stays bound when remote stream arrives
+  useEffect(() => {
+    if (hasRemoteStream && remoteVideoRef.current && remoteStreamRef.current) {
+      if (remoteVideoRef.current.srcObject !== remoteStreamRef.current) {
+        remoteVideoRef.current.srcObject = remoteStreamRef.current;
+      }
+      remoteVideoRef.current.play().catch(() => {});
+    }
+  }, [hasRemoteStream]);
+
   // 3. Socket & WebRTC Signaling Lifecycle
   useEffect(() => {
-    const s = io(WS_URL, { transports: ['websocket', 'polling'] });
+    // Normalize wss:// -> https:// so Socket.IO can use both WebSocket and polling fallback reliably
+    const socketOrigin = WS_URL.replace(/^wss:\/\//i, 'https://').replace(/^ws:\/\//i, 'http://');
+    const s = io(socketOrigin, { transports: ['websocket', 'polling'] });
     setSocket(s);
 
+    let cancelled = false;
     let activeStream: MediaStream | null = null;
     let isReady = false;
     let pubKeyHex = '';
@@ -240,9 +263,14 @@ export default function CallRoom() {
     const setupSession = async () => {
       // Step A: Setup local media BEFORE joining room so tracks are ready for offer/answer
       activeStream = await initLocalMedia();
+      if (cancelled) {
+        activeStream?.getTracks().forEach((t) => t.stop());
+        return;
+      }
 
       // Step B: Derive ECDH P-256 cryptographic keys for E2EE chat
       keyPair.current = await generateECDHKeyPair();
+      if (cancelled) return;
       pubKeyHex = await exportPublicKey(keyPair.current.publicKey);
       fp = await window.crypto.subtle
         .digest('SHA-256', new TextEncoder().encode(pubKeyHex))
@@ -410,6 +438,7 @@ export default function CallRoom() {
     });
 
     return () => {
+      cancelled = true;
       if (activeStream) {
         activeStream.getTracks().forEach((track) => track.stop());
       }
@@ -661,9 +690,35 @@ export default function CallRoom() {
               <h3 className="text-xl font-bold text-white mb-2">
                 {callStatus === 'WAITING_FOR_PEER' ? 'Waiting for Patient / Clinician to Join...' : 'Connecting Secure Media Channel...'}
               </h3>
-              <p className="text-slate-400 text-xs max-w-md mb-6 leading-relaxed">
-                Both endpoints are negotiating ECDH P-256 session parameters. Video frames are transmitted peer-to-peer using WebRTC Insertable Streams.
+              <p className="text-slate-400 text-xs max-w-md mb-4 leading-relaxed">
+                Both endpoints are negotiating ECDH P-256 session parameters. Video frames are transmitted peer-to-peer using WebRTC.
               </p>
+              <div className="mb-5 flex items-center gap-2">
+                <span className="text-[11px] font-mono px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-slate-300">
+                  ICE: {iceDebugState}
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!pcRef.current || !socket) return;
+                    try {
+                      setIceDebugState('renegotiating');
+                      const offer = await pcRef.current.createOffer({
+                        iceRestart: true,
+                        offerToReceiveAudio: true,
+                        offerToReceiveVideo: true,
+                      });
+                      await pcRef.current.setLocalDescription(offer);
+                      socket.emit('offer', { consultationId: id, offer });
+                    } catch (e) {
+                      console.error('Manual WebRTC reconnect failed:', e);
+                    }
+                  }}
+                  className="px-3 py-1 rounded-full bg-slate-800 hover:bg-slate-700 border border-cyan-500/40 text-cyan-300 text-[11px] font-semibold transition"
+                >
+                  Reconnect Video
+                </button>
+              </div>
 
               {isDoctorOrStaff && (
                 <button
