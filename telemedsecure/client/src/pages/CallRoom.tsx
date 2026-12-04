@@ -181,15 +181,48 @@ export default function CallRoom() {
       }
     };
 
+    let iceRestartTimer: any = null;
+    const triggerAutoIceRestart = async () => {
+      if (!pcRef.current || pcRef.current.signalingState === 'closed') return;
+      try {
+        console.log('[WebRTC] Auto-restarting ICE to recover media...');
+        setIceDebugState('restarting');
+        const offer = await pcRef.current.createOffer({
+          iceRestart: true,
+          offerToReceiveAudio: true,
+          offerToReceiveVideo: true,
+        });
+        await pcRef.current.setLocalDescription(offer);
+        s.emit('offer', { consultationId: id, offer });
+      } catch (err) {
+        console.warn('[WebRTC] Auto ICE restart failed:', err);
+      }
+    };
+
     pc.oniceconnectionstatechange = () => {
       console.log('[WebRTC] ICE connection state:', pc.iceConnectionState);
       setIceDebugState(pc.iceConnectionState);
       if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+        if (iceRestartTimer) {
+          clearTimeout(iceRestartTimer);
+          iceRestartTimer = null;
+        }
         setPeerConnected(true);
         setCallStatus('CONNECTED');
+      } else if (pc.iceConnectionState === 'disconnected') {
+        // Brief network/TURN hiccup: wait 3s before restarting ICE
+        if (!iceRestartTimer) {
+          iceRestartTimer = setTimeout(() => {
+            iceRestartTimer = null;
+            if (pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed') {
+              void triggerAutoIceRestart();
+            }
+          }, 3000);
+        }
       } else if (pc.iceConnectionState === 'failed') {
         setPeerConnected(false);
         setCallStatus('DISCONNECTED');
+        void triggerAutoIceRestart();
       }
     };
 
@@ -199,9 +232,10 @@ export default function CallRoom() {
       if (pc.connectionState === 'connected') {
         setPeerConnected(true);
         setCallStatus('CONNECTED');
-      } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+      } else if (pc.connectionState === 'failed') {
         setPeerConnected(false);
         setCallStatus('DISCONNECTED');
+        void triggerAutoIceRestart();
       }
     };
 
@@ -316,6 +350,24 @@ export default function CallRoom() {
 
     setupSession();
 
+    // Re-join room automatically if Socket.IO reconnects mid-call (e.g. Render idle timeout)
+    s.on('connect', () => {
+      if (!isReady || cancelled) return;
+      s.emit('join-room', {
+        consultationId: id,
+        userId: user?.id || 'anonymous',
+        role: user?.role || 'PATIENT',
+      });
+      if (pubKeyHex) {
+        s.emit('exchange-public-key', {
+          consultationId: id,
+          publicKey: pubKeyHex,
+          fingerprint: fp,
+          userId: user?.id || 'anonymous',
+        });
+      }
+    });
+
     // Socket Event: Peer Joined
     s.on('user-joined', async () => {
       console.log('[WebRTC] Another peer joined room. Initiating offer...');
@@ -423,6 +475,12 @@ export default function CallRoom() {
 
     // Socket Event: Peer Left
     s.on('user-left', () => {
+      // If WebRTC P2P media is still live, ignore transient Socket.IO reconnects
+      const iceState = pcRef.current?.iceConnectionState;
+      const connState = pcRef.current?.connectionState;
+      if (iceState === 'connected' || iceState === 'completed' || connState === 'connected') {
+        return;
+      }
       setHasRemoteStream(false);
       setPeerConnected(false);
       setCallStatus('WAITING_FOR_PEER');
