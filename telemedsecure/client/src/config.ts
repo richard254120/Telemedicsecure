@@ -14,9 +14,9 @@
  * To find your IP on Linux/Mac: run `ip addr show` or `ifconfig`
  * To find your IP on Windows: run `ipconfig`
  */
-export const BACKEND_URL = (import.meta.env.VITE_API_URL || 'https://telemedsecure-backend.onrender.com').replace(/\/+$/, '');
+export const BACKEND_URL = (import.meta.env.VITE_API_URL || 'https://telemedsecure-backend.onrender.com').trim().replace(/\/+$/, '');
 export const API_BASE = `${BACKEND_URL}/api/v1`;
-export const WS_URL = (import.meta.env.VITE_WS_URL || BACKEND_URL).replace(/\/+$/, '');
+export const WS_URL = (import.meta.env.VITE_WS_URL || BACKEND_URL).trim().replace(/\/+$/, '');
 
 // Log configuration for debugging
 console.log('API Configuration:', { BACKEND_URL, API_BASE, WS_URL });

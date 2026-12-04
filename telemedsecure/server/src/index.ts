@@ -37,11 +37,14 @@ const server = http.createServer(app);
 const io = new Server(server, {
   cors: {
     origin: (origin, callback) => {
+      const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').trim().replace(/\/+$/, '');
       const allowed = [
-        process.env.FRONTEND_URL || 'http://localhost:5173',
+        frontendUrl,
         'http://localhost:5173',
         'http://127.0.0.1:5173',
-        'https://telemedicsecure.vercel.app'
+        'https://telemedicsecure.vercel.app',
+        'https://telemedsecure-backend.onrender.com',
+        'https://telemedicsecure.onrender.com'
       ];
 
       // Allow requests with no origin
@@ -49,8 +52,8 @@ const io = new Server(server, {
         return callback(null, true);
       }
 
-      // Check if origin is in allowed list
-      if (allowed.includes(origin)) {
+      // Check if origin is in allowed list or any *.vercel.app deployment
+      if (allowed.includes(origin) || /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)) {
         return callback(null, true);
       }
 

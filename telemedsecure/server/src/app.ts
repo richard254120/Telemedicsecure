@@ -33,7 +33,7 @@ app.use(
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com'],
         imgSrc: ["'self'", 'data:', 'blob:'],
-        connectSrc: ["'self'", 'http://localhost:4000', 'ws://localhost:4000', 'http://127.0.0.1:8545', 'https://telemedsecure-backend.onrender.com', 'wss://telemedsecure-backend.onrender.com'],
+        connectSrc: ["'self'", 'http://localhost:4000', 'ws://localhost:4000', 'http://127.0.0.1:8545', 'https://telemedsecure-backend.onrender.com', 'wss://telemedsecure-backend.onrender.com', 'https://telemedicsecure.onrender.com', 'wss://telemedicsecure.onrender.com'],
         objectSrc: ["'none'"],
         frameAncestors: ["'none'"],
         baseUri: ["'self'"],
@@ -42,6 +42,7 @@ app.use(
       },
     },
     crossOriginEmbedderPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
     hsts: {
       maxAge: 31536000,
       includeSubDomains: true,
@@ -55,14 +56,16 @@ app.use(
 
 app.use(cors({
   origin: (origin, callback) => {
+    const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:3000').trim().replace(/\/+$/, '');
     const allowed = [
-      process.env.FRONTEND_URL || 'http://localhost:3000',
+      frontendUrl,
       'http://localhost:5173',
       'http://127.0.0.1:3000',
       'http://127.0.0.1:5173',
       'http://127.0.0.1:42433',
       'https://telemedicsecure.vercel.app',
-      'https://telemedsecure-backend.onrender.com'
+      'https://telemedsecure-backend.onrender.com',
+      'https://telemedicsecure.onrender.com'
     ];
 
     // Allow requests with no origin (like mobile apps, curl, etc.)
@@ -70,8 +73,8 @@ app.use(cors({
       return callback(null, true);
     }
 
-    // Check if origin is in allowed list
-    if (allowed.includes(origin)) {
+    // Check if origin is in allowed list or any *.vercel.app deployment
+    if (allowed.includes(origin) || /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)) {
       return callback(null, true);
     }
 
