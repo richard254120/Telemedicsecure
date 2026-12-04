@@ -42,7 +42,9 @@ const ICE_SERVERS: RTCConfiguration = {
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
   ],
+  iceCandidatePoolSize: 10,
 };
 
 export default function CallRoom() {
@@ -131,22 +133,33 @@ export default function CallRoom() {
     const pc = new RTCPeerConnection(ICE_SERVERS);
     pcRef.current = pc;
 
-    // Attach local audio/video tracks
-    if (localStream) {
+    // Attach local audio/video tracks (or recvonly transceivers so remote video still renders if camera is blocked)
+    if (localStream && localStream.getTracks().length > 0) {
       localStream.getTracks().forEach((track) => {
         pc.addTrack(track, localStream);
       });
+    } else {
+      pc.addTransceiver('video', { direction: 'recvonly' });
+      pc.addTransceiver('audio', { direction: 'recvonly' });
     }
 
     // Handle remote track reception
+    const remoteStream = new MediaStream();
     pc.ontrack = (event) => {
       console.log('[WebRTC] Received remote track:', event.track.kind);
-      if (event.streams && event.streams[0]) {
-        if (remoteVideoRef.current) {
-          remoteVideoRef.current.srcObject = event.streams[0];
-          setHasRemoteStream(true);
-        }
+      const streamToUse = event.streams && event.streams[0] ? event.streams[0] : remoteStream;
+      if (!event.streams || !event.streams[0]) {
+        remoteStream.addTrack(event.track);
       }
+      if (remoteVideoRef.current) {
+        if (remoteVideoRef.current.srcObject !== streamToUse) {
+          remoteVideoRef.current.srcObject = streamToUse;
+        }
+        remoteVideoRef.current.play().catch(() => {});
+      }
+      setHasRemoteStream(true);
+      setPeerConnected(true);
+      setCallStatus('CONNECTED');
     };
 
     // Handle ICE Candidates
@@ -156,6 +169,17 @@ export default function CallRoom() {
           consultationId: id,
           candidate: event.candidate,
         });
+      }
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      console.log('[WebRTC] ICE connection state:', pc.iceConnectionState);
+      if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+        setPeerConnected(true);
+        setCallStatus('CONNECTED');
+      } else if (pc.iceConnectionState === 'failed') {
+        setPeerConnected(false);
+        setCallStatus('DISCONNECTED');
       }
     };
 
@@ -176,25 +200,58 @@ export default function CallRoom() {
 
   // 3. Socket & WebRTC Signaling Lifecycle
   useEffect(() => {
-    const s = io(WS_URL);
+    const s = io(WS_URL, { transports: ['websocket', 'polling'] });
     setSocket(s);
 
     let activeStream: MediaStream | null = null;
+    let isReady = false;
+    let pubKeyHex = '';
+    let fp = '';
+    const pendingIceCandidates: RTCIceCandidateInit[] = [];
+    let pendingOffer: RTCSessionDescriptionInit | null = null;
+
+    const flushIceCandidates = async (pc: RTCPeerConnection) => {
+      while (pendingIceCandidates.length > 0) {
+        const cand = pendingIceCandidates.shift();
+        if (cand) {
+          try {
+            await pc.addIceCandidate(new RTCIceCandidate(cand));
+          } catch (err) {
+            console.warn('[WebRTC] Failed to flush queued ICE candidate:', err);
+          }
+        }
+      }
+    };
+
+    const handleIncomingOffer = async (offer: RTCSessionDescriptionInit) => {
+      const pc = pcRef.current;
+      if (!pc) return;
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription(offer));
+        await flushIceCandidates(pc);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        s.emit('answer', { consultationId: id, answer });
+      } catch (err) {
+        console.error('[WebRTC] Failed to handle offer:', err);
+      }
+    };
 
     const setupSession = async () => {
-      // Step A: Setup local media
+      // Step A: Setup local media BEFORE joining room so tracks are ready for offer/answer
       activeStream = await initLocalMedia();
 
       // Step B: Derive ECDH P-256 cryptographic keys for E2EE chat
       keyPair.current = await generateECDHKeyPair();
-      const pubKeyHex = await exportPublicKey(keyPair.current.publicKey);
-      const fp = await window.crypto.subtle
+      pubKeyHex = await exportPublicKey(keyPair.current.publicKey);
+      fp = await window.crypto.subtle
         .digest('SHA-256', new TextEncoder().encode(pubKeyHex))
         .then((b) => Buffer.from(b).toString('hex').slice(0, 16).toUpperCase());
       setFingerprint(fp);
 
-      // Step C: Initialize WebRTC Peer Connection
-      const pc = createPeerConnection(s, activeStream);
+      // Step C: Initialize WebRTC Peer Connection with local media tracks
+      createPeerConnection(s, activeStream);
+      isReady = true;
 
       // Step D: Join Room
       s.emit('join-room', {
@@ -220,6 +277,13 @@ export default function CallRoom() {
           userId: user.id,
         });
       }
+
+      // Process any offer that arrived while media was initializing
+      if (pendingOffer) {
+        const queued = pendingOffer;
+        pendingOffer = null;
+        await handleIncomingOffer(queued);
+      }
     };
 
     setupSession();
@@ -229,8 +293,18 @@ export default function CallRoom() {
       console.log('[WebRTC] Another peer joined room. Initiating offer...');
       setCallStatus('WAITING_FOR_PEER');
 
-      // Doctor or first peer creates WebRTC offer
-      if (pcRef.current) {
+      // Re-share ECDH public key so the newly joined peer derives the chat secret too
+      if (pubKeyHex) {
+        s.emit('exchange-public-key', {
+          consultationId: id,
+          publicKey: pubKeyHex,
+          fingerprint: fp,
+          userId: user?.id || 'anonymous',
+        });
+      }
+
+      // Create WebRTC offer with local tracks attached
+      if (isReady && pcRef.current) {
         try {
           const offer = await pcRef.current.createOffer({
             offerToReceiveAudio: true,
@@ -247,42 +321,39 @@ export default function CallRoom() {
     // Socket Event: WebRTC Offer received
     s.on('offer', async (offer: RTCSessionDescriptionInit) => {
       console.log('[WebRTC] Received offer. Creating answer...');
-      if (!pcRef.current) {
-        createPeerConnection(s, localStreamRef.current);
+      if (!isReady || !pcRef.current) {
+        pendingOffer = offer;
+        return;
       }
-      const pc = pcRef.current;
-      if (pc) {
-        try {
-          await pc.setRemoteDescription(new RTCSessionDescription(offer));
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          s.emit('answer', { consultationId: id, answer });
-        } catch (err) {
-          console.error('[WebRTC] Failed to handle offer:', err);
-        }
-      }
+      await handleIncomingOffer(offer);
     });
 
     // Socket Event: WebRTC Answer received
     s.on('answer', async (answer: RTCSessionDescriptionInit) => {
       console.log('[WebRTC] Received answer. Setting remote description...');
-      if (pcRef.current) {
+      const pc = pcRef.current;
+      if (pc && pc.signalingState === 'have-local-offer') {
         try {
-          await pcRef.current.setRemoteDescription(new RTCSessionDescription(answer));
+          await pc.setRemoteDescription(new RTCSessionDescription(answer));
+          await flushIceCandidates(pc);
         } catch (err) {
           console.error('[WebRTC] Failed to set remote answer:', err);
         }
       }
     });
 
-    // Socket Event: ICE Candidate
+    // Socket Event: ICE Candidate (queue until remoteDescription is set)
     s.on('ice-candidate', async (candidate: RTCIceCandidateInit) => {
-      if (pcRef.current && candidate) {
+      if (!candidate) return;
+      const pc = pcRef.current;
+      if (pc && pc.remoteDescription) {
         try {
-          await pcRef.current.addIceCandidate(new RTCIceCandidate(candidate));
+          await pc.addIceCandidate(new RTCIceCandidate(candidate));
         } catch (err) {
           console.error('[WebRTC] Failed to add ICE candidate:', err);
         }
+      } else {
+        pendingIceCandidates.push(candidate);
       }
     });
 
