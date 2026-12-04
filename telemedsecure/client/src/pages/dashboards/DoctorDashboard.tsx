@@ -539,18 +539,44 @@ export default function DoctorDashboard() {
     if (!silent) setLoading(true);
     if (!silent) setActionError(null);
     try {
-      const [ptsRes, consRes, rxRes, flagsRes, recsRes, labRes, radRes, sharedRes, sharedVitalsRes, notifRes] = await Promise.all([
+      const results = await Promise.allSettled([
         apiGet<any[]>(getAuthHeaders, '/consultations/patients', 'Failed to load patients'),
         apiGet<any[]>(getAuthHeaders, '/consultations', 'Failed to load consultations'),
         apiGet<any[]>(getAuthHeaders, '/prescriptions', 'Failed to load prescriptions'),
         apiGet<any[]>(getAuthHeaders, '/vital-signs/clinical-flags/all', 'Failed to load clinical flags'),
         apiGet<any[]>(getAuthHeaders, '/medical-records', 'Failed to load medical records'),
-        apiGet<any[]>(getAuthHeaders, '/stations/lab/orders', 'Failed to load lab orders').catch(() => []),
-        apiGet<any[]>(getAuthHeaders, '/stations/radiology/studies', 'Failed to load radiology studies').catch(() => []),
-        apiGet<any[]>(getAuthHeaders, '/access/shared-with-me', 'Failed to load shared grants').catch(() => []),
-        apiGet<any[]>(getAuthHeaders, '/vital-signs/doctor/shared', 'Failed to load shared vitals').catch(() => []),
-        apiGet<{ items: any[]; unreadCount: number }>(getAuthHeaders, '/notifications?unread=true&limit=1', 'Failed to load notifications').catch(() => ({ items: [], unreadCount: 0 }))
+        apiGet<any[]>(getAuthHeaders, '/stations/lab/orders', 'Failed to load lab orders'),
+        apiGet<any[]>(getAuthHeaders, '/stations/radiology/studies', 'Failed to load radiology studies'),
+        apiGet<any[]>(getAuthHeaders, '/access/shared-with-me', 'Failed to load shared grants'),
+        apiGet<any[]>(getAuthHeaders, '/vital-signs/doctor/shared', 'Failed to load shared vitals'),
+        apiGet<{ items: any[]; unreadCount: number }>(getAuthHeaders, '/notifications?unread=true&limit=1', 'Failed to load notifications')
       ]);
+
+      const unwrap = <T,>(idx: number, fallback: T): T =>
+        results[idx].status === 'fulfilled' ? (results[idx] as PromiseFulfilledResult<T>).value : fallback;
+
+      const ptsRes = unwrap<any[]>(0, []);
+      const consRes = unwrap<any[]>(1, []);
+      const rxRes = unwrap<any[]>(2, []);
+      const flagsRes = unwrap<any[]>(3, []);
+      const recsRes = unwrap<any[]>(4, []);
+      const labRes = unwrap<any[]>(5, []);
+      const radRes = unwrap<any[]>(6, []);
+      const sharedRes = unwrap<any[]>(7, []);
+      const sharedVitalsRes = unwrap<any[]>(8, []);
+      const notifRes = unwrap<{ items: any[]; unreadCount: number }>(9, { items: [], unreadCount: 0 });
+
+      const coreLabels = ['Patients', 'Consultations', 'Prescriptions', 'Clinical Flags', 'Medical Records'];
+      const failedCore = results
+        .slice(0, 5)
+        .map((r, i) => (r.status === 'rejected' ? `${coreLabels[i]}: ${errorMessage(r.reason, 'error')}` : null))
+        .filter(Boolean);
+      if (failedCore.length > 0 && !silent) {
+        console.warn('Partial doctor dashboard load errors:', failedCore);
+        if (failedCore.length === 5) {
+          setActionError(`Unable to load clinical datasets (${failedCore[0]})`);
+        }
+      }
 
       let pts = Array.isArray(ptsRes) ? ptsRes : [];
       const cons = Array.isArray(consRes) ? consRes : [];
