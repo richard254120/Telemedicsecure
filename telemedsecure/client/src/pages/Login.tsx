@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { API_BASE } from '../config';
+import { API_BASE, BACKEND_URL } from '../config';
 import {
   ShieldCheck,
   User,
@@ -52,6 +52,11 @@ export default function Login() {
   const [isPatientRegister, setIsPatientRegister] = useState(false);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
+
+  // Pre-warm the Render backend while the user enters credentials
+  useEffect(() => {
+    fetch(`${BACKEND_URL}/health`).catch(() => {});
+  }, []);
 
   // Staff Invitation Token Onboarding state
   const [inviteTokenInput, setInviteTokenInput] = useState('');

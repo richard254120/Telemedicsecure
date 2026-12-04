@@ -341,10 +341,12 @@ router.post('/login', async (req, res) => {
   // The /2fa enrollment and management endpoints remain, but a stored TOTP
   // secret no longer blocks or prompts the login flow.
 
-  // Only a fully authenticated attempt clears the failure counter.
-  await prisma.user.update({ where: { id: user.id }, data: { failedAttempts: 0, lockedUntil: null } });
+  // Only run a DB write if there were prior failed attempts or a lock to clear.
+  if ((user.failedAttempts ?? 0) > 0 || user.lockedUntil) {
+    void prisma.user.update({ where: { id: user.id }, data: { failedAttempts: 0, lockedUntil: null } }).catch(console.error);
+  }
   rulesEngine.resetFailedLogins(user.email);
-  await logAudit('LOGIN_SUCCESS', 'AUTH', user.id, req.ip);
+  void logAudit('LOGIN_SUCCESS', 'AUTH', user.id, req.ip).catch(console.error);
 
   const tokens = generateTokens(user);
   const payload = {

@@ -179,6 +179,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const storedUser    = localStorage.getItem(LS_USER);
 
       if (storedToken && storedUser) {
+        // Unblock UI immediately using cached session; validate & refresh in background
+        setToken(storedToken);
+        refreshTokenRef.current = storedRefresh;
+        setIsLoading(false);
         try {
           const res = await fetch(`${API_BASE}/auth/me`, {
             headers: { Authorization: `Bearer ${storedToken}` },
@@ -186,23 +190,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (res.ok) {
             const data: AuthUser = await res.json();
             setUser(data);
-            setToken(storedToken);
-            refreshTokenRef.current = storedRefresh;
-            setIsLoading(false);
+            localStorage.setItem(LS_USER, JSON.stringify(data));
             return;
           }
           // Access token stale — try a silent refresh before giving up
           if (storedRefresh) {
             refreshTokenRef.current = storedRefresh;
             const ok = await silentRefresh();
-            if (ok) {
-              setIsLoading(false);
-              return;
-            }
+            if (ok) return;
           }
+          clearSession();
         } catch (e) {
           console.warn('Boot auth check failed', e);
         }
+        return;
       }
 
       clearSession();
