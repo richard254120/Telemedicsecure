@@ -332,9 +332,9 @@ export default function CallRoom() {
       }
     });
 
-    // Socket Event: Consultation Ended
-    s.on('consultation-ended', () => {
-      alert('Consultation has ended by the clinician.');
+    // Socket Event: Consultation Ended or Cancelled (terminates call for both parties)
+    s.on('consultation-ended', (payload?: { consultationId?: string; cancelled?: boolean; reason?: string }) => {
+      if (payload?.consultationId && payload.consultationId !== id) return;
       handleEndCall(false);
     });
 
@@ -419,8 +419,12 @@ export default function CallRoom() {
     setIsScreenSharing(false);
   };
 
-  // End Call & Navigate to Dashboard
+  // End Call & Navigate to Dashboard (ends for both parties when initiated by either Doctor or Patient)
+  const endedRef = useRef(false);
   const handleEndCall = async (notifyServer = true) => {
+    if (endedRef.current) return;
+    endedRef.current = true;
+
     if (localStreamRef.current) {
       localStreamRef.current.getTracks().forEach((track) => track.stop());
     }
@@ -429,20 +433,21 @@ export default function CallRoom() {
     }
 
     if (notifyServer && socket && user) {
-      if (user.role === 'DOCTOR') {
-        socket.emit('end-consultation', {
-          consultationId: id,
-          userId: user.id,
-        });
-      }
+      socket.emit('end-consultation', {
+        consultationId: id,
+        userId: user.id,
+      });
       socket.emit('leave-room', {
         consultationId: id,
         userId: user.id,
       });
     }
+    if (socket) {
+      socket.disconnect();
+    }
 
     const redirectPath = user?.role === 'DOCTOR' ? '/doctor' : user?.role === 'PATIENT' ? '/patient' : '/dashboard';
-    navigate(redirectPath);
+    navigate(redirectPath, { replace: true });
   };
 
   // Send Encrypted Chat Message

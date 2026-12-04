@@ -8,7 +8,7 @@ import { createChainedAuditEvent } from '../services/audit.service';
 import { getAccessiblePatientIds, canViewPatient } from '../services/panelAccess.service';
 import { notify } from '../services/notification.service';
 import { broadcastAdminOps } from '../socket';
-import { getWaitingRoomsSnapshot } from '../socket/signaling';
+import { getWaitingRoomsSnapshot, forceCloseCallRoom } from '../socket/signaling';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -660,7 +660,8 @@ router.patch('/:id/cancel', async (req, res) => {
       },
     });
     if (!consultation) return res.status(404).json({ error: 'Consultation not found' });
-    if (!ACTIVE_BOOKING_STATES.includes(consultation.status)) {
+    const cancellableStates: ConsultationStatus[] = [...ACTIVE_BOOKING_STATES, ConsultationStatus.IN_PROGRESS];
+    if (!cancellableStates.includes(consultation.status)) {
       return res.status(409).json({ error: 'This booking can no longer be cancelled' });
     }
 
@@ -701,6 +702,14 @@ router.patch('/:id/cancel', async (req, res) => {
         ? `/doctor?tab=schedule&consultationId=${id}`
         : `/patient?tab=appointments&consultationId=${id}`,
       consultationId: id,
+    });
+
+    // Immediately terminate any ongoing call for both Doctor and Patient
+    forceCloseCallRoom(id, {
+      patientId: consultation.patientId,
+      doctorId: consultation.doctorId,
+      cancelled: true,
+      reason: `${byWhom} cancelled the consultation (${reason}).`,
     });
 
     res.json(updated);

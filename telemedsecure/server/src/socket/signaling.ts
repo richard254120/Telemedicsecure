@@ -1,5 +1,6 @@
 import { Server, Socket } from 'socket.io';
 import { PrismaClient } from '@prisma/client';
+import { getIO } from '../socket';
 
 const prisma = new PrismaClient();
 
@@ -49,6 +50,24 @@ export const getWaitingRoomsSnapshot = (): WaitingRoomInfo[] => {
     }
   }
   return result;
+};
+
+export const forceCloseCallRoom = (
+  consultationId: string,
+  opts?: { patientId?: string; doctorId?: string; reason?: string; cancelled?: boolean }
+) => {
+  activeCallRooms.delete(consultationId);
+  const io = getIO();
+  if (!io) return;
+  const payload = {
+    consultationId,
+    cancelled: Boolean(opts?.cancelled),
+    reason: opts?.reason || (opts?.cancelled ? 'Consultation was cancelled.' : 'Consultation has ended.'),
+  };
+  io.to(consultationId).emit('consultation-ended', payload);
+  if (opts?.patientId) io.to(`user-${opts.patientId}`).emit('consultation-ended', payload);
+  if (opts?.doctorId) io.to(`user-${opts.doctorId}`).emit('consultation-ended', payload);
+  io.emit('consultation-call-ended', { consultationId });
 };
 
 export const setupSignaling = (io: Server) => {
@@ -106,6 +125,18 @@ export const setupSignaling = (io: Server) => {
         });
 
         if (consultation) {
+          if (consultation.status === 'CANCELLED' || consultation.status === 'COMPLETED') {
+            socket.emit('consultation-ended', {
+              consultationId,
+              cancelled: consultation.status === 'CANCELLED',
+              reason:
+                consultation.status === 'CANCELLED'
+                  ? 'This scheduled consultation was cancelled.'
+                  : 'This consultation has already ended.',
+            });
+            return;
+          }
+
           let room = activeCallRooms.get(consultationId);
           if (!room) {
             room = {
