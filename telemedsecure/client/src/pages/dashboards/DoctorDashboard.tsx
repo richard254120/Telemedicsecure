@@ -419,11 +419,16 @@ export default function DoctorDashboard() {
       }
     });
 
-    // Heartbeat auto-sync every 4 seconds so doctor command center & chats never need manual refresh
+    // Poll lightweight chat notifications every 6s; only run full DB sync every 30s
+    // (Socket.IO events already trigger fetchDoctorData(true) immediately on real-time changes)
+    let tick = 0;
     const autoSyncInterval = setInterval(() => {
-      fetchDoctorData(true);
+      tick += 1;
       fetchNotifications();
-    }, 4000);
+      if (tick % 5 === 0) {
+        fetchDoctorData(true);
+      }
+    }, 6000);
 
     return () => {
       socket.disconnect();
@@ -535,7 +540,11 @@ export default function DoctorDashboard() {
     }
   };
 
+  const isFetchingDoctorRef = React.useRef(false);
+
   const fetchDoctorData = async (silent: boolean = false) => {
+    if (isFetchingDoctorRef.current) return;
+    isFetchingDoctorRef.current = true;
     if (!silent) setLoading(true);
     if (!silent) setActionError(null);
     try {
@@ -639,6 +648,7 @@ export default function DoctorDashboard() {
         setActionError(errorMessage(e, 'Unable to load clinical datasets'));
       }
     } finally {
+      isFetchingDoctorRef.current = false;
       setLastSyncedAt(Date.now());
       if (!silent) setLoading(false);
     }

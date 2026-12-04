@@ -95,7 +95,8 @@ router.get('/', async (req, res) => {
       clinicalFlags: true,
       vitalSigns: { select: { id: true, createdAt: true } }
     },
-    orderBy: { scheduledAt: 'desc' }
+    orderBy: { scheduledAt: 'desc' },
+    take: 50
   });
   res.json(consultations);
 });
@@ -139,7 +140,8 @@ router.get('/patients', requireRole([Role.DOCTOR, Role.NURSE, Role.ADMIN, Role.R
           take: 5
         }
       },
-      orderBy: { lastName: 'asc' }
+      orderBy: { lastName: 'asc' },
+      take: 100
     });
     res.json(patients);
   } catch (err: any) {
@@ -161,7 +163,8 @@ router.get('/doctors', async (req, res) => {
         medicalLicenseNo: true,
         verificationStatus: true
       },
-      orderBy: { lastName: 'asc' }
+      orderBy: { lastName: 'asc' },
+      take: 100
     });
     res.json(doctors);
   } catch (err: any) {
