@@ -190,24 +190,21 @@ export default function Home() {
       <div className="absolute top-[480px] right-0 w-[500px] h-[500px] bg-purple-600/10 rounded-full blur-[140px] pointer-events-none -z-10" />
       <div className="absolute top-[1100px] left-0 w-[550px] h-[550px] bg-emerald-500/10 rounded-full blur-[140px] pointer-events-none -z-10" />
 
-      {/* Top Live Protocol Status Bar */}
-      <div className="bg-slate-950/80 border-b border-slate-800/80 backdrop-blur-md py-2 px-4 sm:px-6">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between text-[11px] gap-2">
-          <div className="flex items-center space-x-2 text-slate-300">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-            </span>
-            <span className="font-mono text-emerald-400 font-semibold">SIGNALING MESH ACTIVE</span>
-            <span className="text-slate-600">•</span>
-            <span className="text-slate-400 hidden sm:inline">ECDH P-256 Zero-Knowledge Handshake</span>
-            <span className="text-slate-600 hidden sm:inline">•</span>
-            <span className="text-cyan-400 font-mono hidden md:inline">0 Plaintext Relays</span>
+      {/* Platform status strip */}
+      <div className="bg-slate-900/60 border-b border-slate-800 py-2.5 px-4 sm:px-6">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs text-slate-400">
+          <div className="flex items-center space-x-2">
+            <span className="inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+            <span className="font-mono text-emerald-400 font-medium">SIGNALING MESH ACTIVE</span>
+            <span className="text-slate-600 hidden sm:inline">·</span>
+            <span className="hidden sm:inline">ECDH P-256 zero-knowledge handshake</span>
+            <span className="text-slate-600 hidden md:inline">·</span>
+            <span className="hidden md:inline">0 plaintext relays</span>
           </div>
-          <div className="flex items-center space-x-3 text-slate-400 font-mono">
-            <span className="text-slate-300">HIPAA §164.312 Compliant</span>
-            <span className="text-slate-600">•</span>
-            <span className="text-emerald-400">DEA EPCS Certified</span>
+          <div className="flex items-center space-x-3">
+            <span>HIPAA §164.312 compliant</span>
+            <span className="text-slate-600">·</span>
+            <span>DEA EPCS certified</span>
           </div>
         </div>
       </div>
@@ -215,28 +212,24 @@ export default function Home() {
       {/* ============================================================ */}
       {/* 1. HERO SECTION WITH LIVE INTERACTIVE ENCRYPTION WIDGET       */}
       {/* ============================================================ */}
-      <section className="relative pt-12 pb-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
+      <section className="relative pt-14 pb-16 sm:pt-20 sm:pb-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
           {/* Left Column: Headline & Action Buttons (7 Cols) */}
           <div className="lg:col-span-7 space-y-6 text-left">
             {/* Security Pill Badge */}
-            <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-slate-900/90 border border-cyan-500/30 text-cyan-400 text-xs font-semibold shadow-lg shadow-cyan-500/10 backdrop-blur-md">
+            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-slate-900/60 border border-slate-700 text-slate-300 text-xs font-medium">
               <ShieldCheck className="w-4 h-4 text-cyan-400 shrink-0" />
-              <span>Next-Gen Zero-Trust Clinical Infrastructure</span>
+              <span>Next-generation zero-trust clinical infrastructure</span>
             </div>
 
             {/* Main Title */}
-            <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black text-white tracking-tight leading-[1.12]">
-              Cryptographically <br />
-              <span className="bg-gradient-to-r from-cyan-400 via-blue-400 to-indigo-300 bg-clip-text text-transparent animate-text-shimmer">
-                Secured Telemedicine
-              </span>
-              <br />
-              for Zero-Trust Healthcare
+            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-semibold text-white tracking-[-0.025em] leading-[1.12] max-w-2xl">
+              Cryptographically secured telemedicine for{' '}
+              <span className="text-cyan-400">zero-trust healthcare</span>
             </h1>
 
             {/* Description */}
-            <p className="text-base sm:text-lg text-slate-300 font-normal leading-relaxed max-w-2xl">
+            <p className="text-base sm:text-lg text-slate-300 leading-relaxed max-w-xl">
               Zero-knowledge consultations engineered with{' '}
               <strong className="text-white font-semibold">WebRTC E2EE video</strong>, hardware-grade{' '}
               <strong className="text-white font-semibold">vital telemetry</strong>,{' '}
@@ -249,27 +242,27 @@ export default function Home() {
               {user ? (
                 <button
                   onClick={() => navigate(`/${user.role.toLowerCase()}`)}
-                  className="px-8 py-4 rounded-2xl bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 text-white font-bold text-sm transition-all duration-300 shadow-xl shadow-cyan-500/25 flex items-center justify-center space-x-2.5 group transform hover:-translate-y-0.5"
+                  className="px-6 py-3.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-sm transition-colors duration-200 shadow-sm flex items-center justify-center space-x-2.5"
                 >
                   <span>Go to My {user.role} Dashboard</span>
-                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                  <ArrowRight className="w-4 h-4" />
                 </button>
               ) : (
                 <Link
                   to="/login"
                   id="hero-unified-login-button"
-                  className="px-8 py-4 rounded-2xl bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 text-white font-bold text-sm transition-all duration-300 shadow-xl shadow-cyan-500/30 flex items-center justify-center space-x-2.5 group transform hover:-translate-y-0.5"
+                  className="px-6 py-3.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-sm transition-colors duration-200 shadow-sm flex items-center justify-center space-x-2.5"
                 >
                   <KeyRound className="w-4 h-4 text-cyan-200" />
                   <span>Access Clinical Portal</span>
-                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                  <ArrowRight className="w-4 h-4" />
                 </Link>
               )}
 
               <Link
                 to="/prescriptions/verify"
                 id="hero-verify-rx-button"
-                className="px-7 py-4 rounded-2xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-cyan-500/40 text-slate-200 hover:text-white font-semibold text-sm transition-all duration-200 shadow-lg flex items-center justify-center space-x-2"
+                className="px-6 py-3.5 rounded-xl border border-slate-700 hover:border-slate-500 text-slate-200 hover:text-white font-semibold text-sm transition-colors duration-200 flex items-center justify-center space-x-2"
               >
                 <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                 <span>Verify e-Prescription (Offline)</span>
@@ -277,40 +270,34 @@ export default function Home() {
             </div>
 
             {/* Key Metrics Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-6 border-t border-slate-800/80 max-w-2xl">
-              <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 backdrop-blur-sm">
-                <div className="text-xl font-black text-cyan-400">P-256 ECDH</div>
-                <div className="text-[11px] text-slate-400 font-medium">E2E Video Encryption</div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-4 pt-6 border-t border-slate-800/80 max-w-xl">
+              <div className="space-y-1">
+                <div className="text-lg font-semibold text-cyan-400">P-256 ECDH</div>
+                <div className="text-xs text-slate-400">E2E Video Encryption</div>
               </div>
-              <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 backdrop-blur-sm">
-                <div className="text-xl font-black text-blue-400">Ed25519</div>
-                <div className="text-[11px] text-slate-400 font-medium">DEA EPCS Signed RX</div>
+              <div className="space-y-1">
+                <div className="text-lg font-semibold text-blue-400">Ed25519</div>
+                <div className="text-xs text-slate-400">DEA EPCS Signed RX</div>
               </div>
-              <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 backdrop-blur-sm">
-                <div className="text-xl font-black text-emerald-400">SHA-256</div>
-                <div className="text-[11px] text-slate-400 font-medium">Solidity Merkle Anchor</div>
+              <div className="space-y-1">
+                <div className="text-lg font-semibold text-emerald-400">SHA-256</div>
+                <div className="text-xs text-slate-400">Solidity Merkle Anchor</div>
               </div>
-              <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 backdrop-blur-sm">
-                <div className="text-xl font-black text-purple-400">GDPR Art. 17</div>
-                <div className="text-[11px] text-slate-400 font-medium">Instant Key-Shredding</div>
+              <div className="space-y-1">
+                <div className="text-lg font-semibold text-purple-400">GDPR Art. 17</div>
+                <div className="text-xs text-slate-400">Instant Key-Shredding</div>
               </div>
             </div>
           </div>
 
           {/* Right Column: High-Tech Live Interactive Clinical Monitor (5 Cols) */}
           <div className="lg:col-span-5 relative">
-            {/* Ambient Backlight Glow */}
-            <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500/30 to-blue-600/30 rounded-3xl blur-xl opacity-75 group-hover:opacity-100 transition duration-1000 -z-10 animate-pulse-glow" />
-
             {/* Monitor Card Container */}
-            <div className="rounded-3xl bg-slate-900/90 border border-slate-700/80 p-6 shadow-2xl backdrop-blur-xl relative overflow-hidden space-y-5 animate-float">
-              {/* Scanline Effect */}
-              <div className="absolute inset-0 bg-gradient-to-b from-transparent via-cyan-400/5 to-transparent h-12 w-full animate-scanline pointer-events-none" />
-
+            <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-6 shadow-xl relative overflow-hidden space-y-5">
               {/* Monitor Header */}
               <div className="flex items-center justify-between border-b border-slate-800 pb-4">
                 <div className="flex items-center space-x-2.5">
-                  <div className="w-3 h-3 rounded-full bg-emerald-500 animate-ping" />
+                  <div className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
                   <div>
                     <div className="text-xs font-bold text-white flex items-center space-x-1.5">
                       <span>SESSION #SEC-79402</span>
@@ -434,13 +421,13 @@ export default function Home() {
       {/* ============================================================ */}
       {/* 2. INTERACTIVE CRYPTOGRAPHIC ARCHITECTURE PIPELINE            */}
       {/* ============================================================ */}
-      <section id="architecture" className="py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
+      <section id="architecture" className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
         <div className="text-center max-w-3xl mx-auto mb-12">
           <div className="inline-flex items-center space-x-2 px-3.5 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-xs font-semibold uppercase tracking-wider mb-3">
             <Cpu className="w-3.5 h-3.5" />
             <span>Interactive Protocol Pipeline</span>
           </div>
-          <h2 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
+          <h2 className="text-2xl sm:text-3xl font-semibold text-white tracking-tight">
             How TeleMedSecure Protects Clinical Data
           </h2>
           <p className="text-slate-400 text-sm sm:text-base mt-2">
@@ -483,14 +470,14 @@ export default function Home() {
 
         {/* Selected Architecture Showcase Card */}
         {archSteps[activeArchStep] && (
-          <div className="bg-slate-900/80 rounded-3xl border border-slate-800 p-7 sm:p-10 shadow-2xl backdrop-blur-xl">
+          <div className="bg-slate-900/80 rounded-2xl border border-slate-800 p-6 sm:p-8 shadow-xl">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
               {/* Architecture Info (7 cols) */}
               <div className="lg:col-span-7 space-y-4">
                 <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full text-xs font-mono font-bold uppercase bg-slate-800 border border-slate-700 text-cyan-300">
                   <span>{archSteps[activeArchStep].badge}</span>
                 </div>
-                <h3 className="text-2xl sm:text-3xl font-bold text-white">
+                <h3 className="text-xl sm:text-2xl font-semibold text-white">
                   {archSteps[activeArchStep].title}
                 </h3>
                 <p className="text-sm text-slate-300 leading-relaxed">
@@ -547,13 +534,13 @@ export default function Home() {
       {/* ============================================================ */}
       {/* 3. COMPREHENSIVE CLINICAL WORKSTATIONS MATRIX                 */}
       {/* ============================================================ */}
-      <section className="py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
+      <section className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
         <div className="text-center max-w-3xl mx-auto mb-10">
           <div className="inline-flex items-center space-x-2 px-3.5 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs font-semibold uppercase tracking-wider mb-3">
             <Lock className="w-3.5 h-3.5" />
             <span>Role-Based Governance (HIPAA §164.312(a)(1))</span>
           </div>
-          <h2 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
+          <h2 className="text-2xl sm:text-3xl font-semibold text-white tracking-tight">
             Engineered for Specialized Clinical Workflows
           </h2>
           <p className="text-slate-400 text-sm mt-2">
@@ -568,7 +555,7 @@ export default function Home() {
               onClick={() => setActiveRoleView('DOCTOR')}
               className={`py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center space-x-2 ${
                 activeRoleView === 'DOCTOR'
-                  ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
+                  ? 'bg-cyan-600 text-white'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
               }`}
             >
@@ -579,7 +566,7 @@ export default function Home() {
               onClick={() => setActiveRoleView('NURSE')}
               className={`py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center space-x-2 ${
                 activeRoleView === 'NURSE'
-                  ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30'
+                  ? 'bg-cyan-600 text-white'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
               }`}
             >
@@ -590,7 +577,7 @@ export default function Home() {
               onClick={() => setActiveRoleView('RADIOLOGY')}
               className={`py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center space-x-2 ${
                 activeRoleView === 'RADIOLOGY'
-                  ? 'bg-cyan-600 text-white shadow-lg shadow-cyan-600/30'
+                  ? 'bg-cyan-600 text-white'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
               }`}
             >
@@ -601,7 +588,7 @@ export default function Home() {
               onClick={() => setActiveRoleView('LAB')}
               className={`py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center space-x-2 ${
                 activeRoleView === 'LAB'
-                  ? 'bg-amber-600 text-white shadow-lg shadow-amber-600/30'
+                  ? 'bg-cyan-600 text-white'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
               }`}
             >
@@ -612,7 +599,7 @@ export default function Home() {
               onClick={() => setActiveRoleView('PHARMACY')}
               className={`py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center space-x-2 ${
                 activeRoleView === 'PHARMACY'
-                  ? 'bg-teal-600 text-white shadow-lg shadow-teal-600/30'
+                  ? 'bg-cyan-600 text-white'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
               }`}
             >
@@ -623,7 +610,7 @@ export default function Home() {
               onClick={() => setActiveRoleView('ADMIN')}
               className={`py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center space-x-2 ${
                 activeRoleView === 'ADMIN'
-                  ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/30'
+                  ? 'bg-cyan-600 text-white'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
               }`}
             >
@@ -634,7 +621,7 @@ export default function Home() {
               onClick={() => setActiveRoleView('PATIENT')}
               className={`py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center space-x-2 ${
                 activeRoleView === 'PATIENT'
-                  ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
+                  ? 'bg-cyan-600 text-white'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
               }`}
             >
@@ -645,14 +632,14 @@ export default function Home() {
         </div>
 
         {/* Workstation Details Card */}
-        <div className="bg-slate-900/70 rounded-3xl border border-slate-800 p-8 sm:p-10 shadow-2xl backdrop-blur-xl">
+        <div className="bg-slate-900/70 rounded-2xl border border-slate-800 p-6 sm:p-8 shadow-xl">
           {activeRoleView === 'DOCTOR' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
               <div className="space-y-4">
                 <div className="w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400">
                   <Stethoscope className="w-6 h-6" />
                 </div>
-                <h3 className="text-2xl font-bold text-white">Physician Workstation & e-Prescribing Suite</h3>
+                <h3 className="text-xl font-semibold text-white">Physician Workstation & e-Prescribing Suite</h3>
                 <p className="text-sm text-slate-300 leading-relaxed">
                   Doctor workstations are strictly provisioned by hospital administrators. Physicians access high-security prescribing tools, non-repudiation signing, and encrypted telehealth consult rooms.
                 </p>
@@ -700,7 +687,7 @@ export default function Home() {
                 <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
                   <HeartPulse className="w-6 h-6" />
                 </div>
-                <h3 className="text-2xl font-bold text-white">Nursing Triage & Vitals Monitoring Station</h3>
+                <h3 className="text-xl font-semibold text-white">Nursing Triage & Vitals Monitoring Station</h3>
                 <p className="text-sm text-slate-300 leading-relaxed">
                   Registered nurses record patient biometric telemetry, flag abnormal health thresholds, and triage waiting patients directly into physician queues.
                 </p>
@@ -748,7 +735,7 @@ export default function Home() {
                 <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
                   <MonitorCheck className="w-6 h-6" />
                 </div>
-                <h3 className="text-2xl font-bold text-white">Teleradiology & DICOM PACS Station</h3>
+                <h3 className="text-xl font-semibold text-white">Teleradiology & DICOM PACS Station</h3>
                 <p className="text-sm text-slate-300 leading-relaxed">
                   Radiologists review MRI, CT, and X-Ray studies in high fidelity. Studies are encrypted at rest and tied directly into patient consultation records.
                 </p>
@@ -796,7 +783,7 @@ export default function Home() {
                 <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
                   <Microscope className="w-6 h-6" />
                 </div>
-                <h3 className="text-2xl font-bold text-white">Clinical Pathology & Diagnostic Lab Station</h3>
+                <h3 className="text-xl font-semibold text-white">Clinical Pathology & Diagnostic Lab Station</h3>
                 <p className="text-sm text-slate-300 leading-relaxed">
                   Medical laboratory scientists input diagnostic test panels, monitor critical range flags, and release tamper-proof laboratory reports.
                 </p>
@@ -844,7 +831,7 @@ export default function Home() {
                 <div className="w-12 h-12 rounded-2xl bg-teal-500/10 border border-teal-500/30 flex items-center justify-center text-teal-400">
                   <Pill className="w-6 h-6" />
                 </div>
-                <h3 className="text-2xl font-bold text-white">Pharmacy Dispensing & EPCS Verification Station</h3>
+                <h3 className="text-xl font-semibold text-white">Pharmacy Dispensing & EPCS Verification Station</h3>
                 <p className="text-sm text-slate-300 leading-relaxed">
                   Licensed pharmacists scan and verify prescription cryptographic signatures, manage inventory, and securely mark medications as dispensed.
                 </p>
@@ -892,7 +879,7 @@ export default function Home() {
                 <div className="w-12 h-12 rounded-2xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center text-purple-400">
                   <ShieldAlert className="w-6 h-6" />
                 </div>
-                <h3 className="text-2xl font-bold text-white">Admin Provisioning & Forensics Command Center</h3>
+                <h3 className="text-xl font-semibold text-white">Admin Provisioning & Forensics Command Center</h3>
                 <p className="text-sm text-slate-300 leading-relaxed">
                   Hospital administrators provision clinical staff accounts, issue secure single-use invitation tokens, monitor 9 continuous HIPAA forensic rules, and anchor audit logs to blockchain.
                 </p>
@@ -940,7 +927,7 @@ export default function Home() {
                 <div className="w-12 h-12 rounded-2xl bg-indigo-500/10 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
                   <User className="w-6 h-6" />
                 </div>
-                <h3 className="text-2xl font-bold text-white">Patient Self-Service Telehealth Portal</h3>
+                <h3 className="text-xl font-semibold text-white">Patient Self-Service Telehealth Portal</h3>
                 <p className="text-sm text-slate-300 leading-relaxed">
                   Patients register self-service to consult top specialists from any modern browser. All personal health records remain protected under client-side zero-knowledge encryption.
                 </p>
@@ -1003,13 +990,13 @@ export default function Home() {
       {/* 4. PUBLIC CRYPTOGRAPHIC VERIFICATION UTILITY                 */}
       {/* ============================================================ */}
       <section className="py-12 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
-        <div className="bg-gradient-to-br from-slate-900 via-slate-900/90 to-slate-800 rounded-3xl border border-cyan-500/20 p-8 sm:p-12 shadow-2xl relative overflow-hidden">
+        <div className="bg-slate-900/70 rounded-2xl border border-slate-800 p-8 sm:p-10 relative overflow-hidden">
           <div className="max-w-2xl">
             <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-xs font-semibold mb-3">
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>Public Cryptographic Verification Utility</span>
             </div>
-            <h3 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+            <h3 className="text-xl sm:text-2xl font-semibold text-white tracking-tight">
               Instant Prescription & Audit Verifier
             </h3>
             <p className="text-sm text-slate-300 mt-2 leading-relaxed">
@@ -1058,9 +1045,9 @@ export default function Home() {
       {/* ============================================================ */}
       {/* 5. ENTERPRISE PILLARS & REGULATORY CERTIFICATIONS            */}
       {/* ============================================================ */}
-      <section className="py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
+      <section className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
         <div className="text-center max-w-2xl mx-auto mb-12">
-          <h2 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
+          <h2 className="text-2xl sm:text-3xl font-semibold text-white tracking-tight">
             Enterprise Security & Cryptographic Pillars
           </h2>
           <p className="text-slate-400 text-sm mt-2">
@@ -1069,7 +1056,7 @@ export default function Home() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-          <div className="p-6 rounded-3xl bg-slate-900/60 border border-slate-800 hover:border-cyan-500/40 transition-all duration-300 shadow-lg space-y-3 transform hover:-translate-y-1">
+          <div className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 hover:border-cyan-500/40 transition-colors duration-200 space-y-3">
             <div className="w-10 h-10 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
               <Video className="w-5 h-5" />
             </div>
@@ -1079,7 +1066,7 @@ export default function Home() {
             </p>
           </div>
 
-          <div className="p-6 rounded-3xl bg-slate-900/60 border border-slate-800 hover:border-blue-500/40 transition-all duration-300 shadow-lg space-y-3 transform hover:-translate-y-1">
+          <div className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 hover:border-blue-500/40 transition-colors duration-200 space-y-3">
             <div className="w-10 h-10 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400">
               <FileText className="w-5 h-5" />
             </div>
@@ -1089,7 +1076,7 @@ export default function Home() {
             </p>
           </div>
 
-          <div className="p-6 rounded-3xl bg-slate-900/60 border border-slate-800 hover:border-purple-500/40 transition-all duration-300 shadow-lg space-y-3 transform hover:-translate-y-1">
+          <div className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 hover:border-purple-500/40 transition-colors duration-200 space-y-3">
             <div className="w-10 h-10 rounded-2xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center text-purple-400">
               <Blocks className="w-5 h-5" />
             </div>
@@ -1099,7 +1086,7 @@ export default function Home() {
             </p>
           </div>
 
-          <div className="p-6 rounded-3xl bg-slate-900/60 border border-slate-800 hover:border-emerald-500/40 transition-all duration-300 shadow-lg space-y-3 transform hover:-translate-y-1">
+          <div className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 hover:border-emerald-500/40 transition-colors duration-200 space-y-3">
             <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
               <ShieldAlert className="w-5 h-5" />
             </div>
@@ -1116,7 +1103,7 @@ export default function Home() {
       {/* ============================================================ */}
       <section className="py-16 px-4 sm:px-6 lg:px-8 max-w-4xl mx-auto w-full">
         <div className="text-center mb-10">
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+          <h2 className="text-xl sm:text-2xl font-semibold text-white tracking-tight">
             Frequently Asked Questions
           </h2>
           <p className="text-slate-400 text-xs sm:text-sm mt-1.5">

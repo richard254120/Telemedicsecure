@@ -874,7 +874,36 @@ export default function DoctorDashboard() {
     }
   };
 
-  // 3. Handle Digital e-Prescription Issuance (DEA EPCS Certified)
+  // 3. Send the patient an SMS join link for their next consultation
+  const handleSendSmsLink = async () => {
+    if (!activePatient) return;
+    const target = patientConsultations.find(c => c.status === 'SCHEDULED' || c.status === 'IN_PROGRESS');
+    if (!target) {
+      setActionError('No consultation found for this patient. Start a video call to generate a session first.');
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE}/sms/doctor-ready`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          consultationId: target.id,
+          patientPhone: (activePatient as any).phone || '+1234567890',
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setActionSuccess(`Join link sent to ${data.recipient}.`);
+        setTimeout(() => setActionSuccess(null), 4000);
+      } else {
+        setActionError(data.error || 'Failed to dispatch SMS');
+      }
+    } catch (e: any) {
+      setActionError(`SMS dispatch failed: ${e.message}`);
+    }
+  };
+
+  // 4. Handle Digital e-Prescription Issuance (DEA EPCS Certified)
   const handleIssuePrescription = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activePatient) return;
@@ -1172,9 +1201,10 @@ export default function DoctorDashboard() {
         )}
 
         {/* ============================================================== */}
-        {/* INTERACTIVE PATIENT SELECTOR COMMAND BAR (hidden on overview)  */}
+        {/* INTERACTIVE PATIENT SELECTOR COMMAND BAR (hidden on overview and  */}
+        {/* on the patient workspace, which has its own patient selector)   */}
         {/* ============================================================== */}
-        {activeTab !== 'overview' && (
+        {activeTab !== 'overview' && activeTab !== 'patient-hub' && (
         <div className="bg-slate-900/90 border border-blue-500/30 rounded-3xl p-5 shadow-xl space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center space-x-3">
@@ -1454,318 +1484,345 @@ export default function DoctorDashboard() {
         {/* TAB 1: PATIENT CLINICAL WORKSPACE                              */}
         {/* ============================================================== */}
         {activeTab === 'patient-hub' && (
-          <div className="space-y-6 animate-fadeIn">
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="space-y-4 animate-fadeIn">
+            {/* Page intro */}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <h2 className="flex items-center space-x-2 text-lg font-bold text-white">
+                  <Stethoscope className="w-5 h-5 text-blue-400" />
+                  <span>Patient Clinical Workspace</span>
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Pick a patient on the left, then review their chart, message them, or start an encounter.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs font-mono text-slate-400">
+                  {patients.length} on panel
+                </span>
+                <span
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-mono ${
+                    isSocketLive
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
+                      : 'border-slate-800 bg-slate-900 text-slate-500'
+                  }`}
+                >
+                  {isSocketLive ? 'LIVE SYNC' : 'OFFLINE'}
+                </span>
+              </div>
+            </div>
 
-              {/* Left Column: Full Patient Directory */}
-              <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-white flex items-center space-x-2">
-                    <User className="w-4 h-4 text-blue-400" />
-                    <span>Patient Registry ({patients.length})</span>
+            <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
+              {/* ── Directory ─────────────────────────────────────────── */}
+              <aside className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/90">
+                <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+                  <h3 className="flex items-center space-x-2 text-xs font-bold uppercase tracking-wider text-slate-300">
+                    <Users className="w-3.5 h-3.5 text-blue-400" />
+                    <span>Patients</span>
                   </h3>
-                  <span className="text-[10px] text-slate-500 font-mono">Select to Manage</span>
+                  <span className="text-[10px] font-mono text-slate-500">
+                    {filteredPatients.length === patients.length
+                      ? `${patients.length}`
+                      : `${filteredPatients.length} / ${patients.length}`}
+                  </span>
                 </div>
 
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={patientSearch}
-                    onChange={e => setPatientSearch(e.target.value)}
-                    placeholder="Search by name, email, or ID..."
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
-                  />
+                <div className="border-b border-slate-800 p-3">
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 w-4 h-4 -translate-y-1/2 text-slate-500" />
+                    <input
+                      type="text"
+                      value={patientSearch}
+                      onChange={e => setPatientSearch(e.target.value)}
+                      placeholder="Search name, email or MRN"
+                      className="w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pl-9 pr-3 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
                 </div>
 
-                <div className="space-y-2 max-h-[500px] overflow-y-auto pr-1">
+                <div className="max-h-[560px] divide-y divide-slate-800/60 overflow-y-auto">
                   {filteredPatients.length === 0 ? (
-                    <p className="text-xs text-slate-500 text-center py-6">No matching patients found</p>
+                    <p className="py-8 text-center text-xs text-slate-500">No patients match your search.</p>
                   ) : (
                     filteredPatients.map(p => {
                       const isSelected = p.id === activePatient?.id;
+                      const unread = unreadPatientsMap[p.id] || 0;
+                      const unlocked = isPatientRecordsUnlocked(p.id);
                       return (
-                        <div
+                        <button
                           key={p.id}
+                          type="button"
                           onClick={() => setSelectedPatientId(p.id)}
-                          className={`p-3.5 rounded-2xl border text-xs cursor-pointer transition flex items-center justify-between ${
+                          className={`flex w-full items-center gap-3 border-l-2 px-4 py-3 text-left transition ${
                             isSelected
-                              ? 'bg-blue-600/20 border-blue-500/50 text-white shadow-md shadow-blue-500/10'
-                              : 'bg-slate-950/60 hover:bg-slate-800/60 border-slate-800 text-slate-300'
+                              ? 'border-blue-400 bg-blue-500/10'
+                              : 'border-transparent hover:bg-slate-800/60'
                           }`}
                         >
-                          <div className="space-y-0.5">
-                            <div className="font-bold flex items-center space-x-1.5">
-                              <span>{p.firstName} {p.lastName}</span>
-                              {isSelected && <Check className="w-3.5 h-3.5 text-blue-400" />}
-                              {unreadPatientsMap[p.id] > 0 && (
-                                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-rose-500 text-white animate-pulse flex items-center space-x-1">
-                                  <MessageSquare className="w-2.5 h-2.5" />
-                                  <span>{unreadPatientsMap[p.id]} new</span>
-                                </span>
+                          <span
+                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                              isSelected ? 'bg-blue-500/20 text-blue-200' : 'bg-slate-800 text-slate-300'
+                            }`}
+                          >
+                            {(p.firstName[0] || '') + (p.lastName[0] || '')}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-1.5">
+                              <span className={`truncate text-sm font-semibold ${isSelected ? 'text-white' : 'text-slate-200'}`}>
+                                {p.firstName} {p.lastName}
+                              </span>
+                              {unread > 0 && (
+                                <span className="rounded-full bg-rose-500 px-1.5 text-[9px] font-bold text-white">{unread}</span>
                               )}
-                            </div>
-                            <div className="text-[10px] text-slate-400 truncate max-w-[180px]">{p.email}</div>
-                            <div className="text-[9px] text-slate-500 font-mono">MRN: #{p.id.substring(0, 8)}</div>
-                          </div>
-                          <div className="text-right space-y-1">
-                            <div>
-                              <span className="px-2 py-0.5 rounded text-[9px] font-mono font-semibold bg-slate-800 text-blue-300">
-                                {p.patientConsultations.length} Visits
-                              </span>
-                            </div>
-                            <div>
-                              <span className={`px-1.5 py-0.5 rounded text-[8px] font-mono font-bold border ${
-                                isPatientRecordsUnlocked(p.id)
-                                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                                  : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-                              }`}>
-                                {isPatientRecordsUnlocked(p.id) ? '🔓 KEY GRANTED' : '🔒 KEY REQUIRED'}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
+                            </span>
+                            <span className="block truncate font-mono text-[11px] text-slate-400">
+                              MRN #{p.id.substring(0, 8)}
+                            </span>
+                          </span>
+                          {unlocked ? (
+                            <span title="Chart unlocked" className="shrink-0">
+                              <Unlock className="w-3.5 h-3.5 text-emerald-400" />
+                            </span>
+                          ) : (
+                            <span title="Access key required" className="shrink-0">
+                              <Lock className="w-3.5 h-3.5 text-slate-500" />
+                            </span>
+                          )}
+                        </button>
                       );
                     })
                   )}
                 </div>
-              </div>
+              </aside>
 
-              {/* Center & Right Column: Patient Clinical Dossier & Active Orders */}
-              <div className="lg:col-span-2 space-y-6">
+              {/* ── Chart ─────────────────────────────────────────────── */}
+              <div className="min-w-0 space-y-4">
                 {activePatient ? (
                   <>
-                    {/* Clinical Overview Card */}
-                    <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 space-y-5">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
-                        <div>
-                          <div className="flex items-center space-x-2">
-                            <span className="text-xs text-blue-400 font-bold uppercase tracking-wider">Patient Clinical Record</span>
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
-                              isPatientRecordsUnlocked(activePatient.id)
-                                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                                : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-                            }`}>
-                              {isPatientRecordsUnlocked(activePatient.id) ? '🔓 DECRYPTED WITH ACCESS KEY' : '🔒 PROTECTED BY PATIENT ACCESS KEY'}
-                            </span>
+                    {/* Identity + single action bar */}
+                    <div className="rounded-2xl border border-slate-800 bg-slate-900/90">
+                      <div className="flex flex-col justify-between gap-4 border-b border-slate-800 p-5 xl:flex-row xl:items-start">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-blue-500/30 bg-blue-500/15 text-sm font-bold text-blue-200">
+                            {(activePatient.firstName[0] || '') + (activePatient.lastName[0] || '')}
                           </div>
-                          <h2 className="text-xl font-bold text-white">{activePatient.firstName} {activePatient.lastName}</h2>
-                          <p className="text-xs text-slate-400">Account Verified • Registered on {new Date(activePatient.createdAt).toLocaleDateString()}</p>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="truncate text-xl font-bold text-white">
+                                {activePatient.firstName} {activePatient.lastName}
+                              </h3>
+                              <Badge tone={isPatientRecordsUnlocked(activePatient.id) ? 'success' : 'warning'}>
+                                {isPatientRecordsUnlocked(activePatient.id) ? 'CHART UNLOCKED' : 'KEY REQUIRED'}
+                              </Badge>
+                            </div>
+                            <p className="mt-1 truncate text-xs text-slate-400">{activePatient.email}</p>
+                            <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                              MRN #{activePatient.id.substring(0, 10)} · Registered{' '}
+                              {new Date(activePatient.createdAt).toLocaleDateString()}
+                              {activePatient.verificationStatus ? ` · ${activePatient.verificationStatus}` : ''}
+                            </p>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          {isPatientRecordsUnlocked(activePatient.id) && (
-                            <button
-                              onClick={() => lockPatientRecords(activePatient.id)}
-                              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 text-xs font-bold transition flex items-center space-x-1.5"
-                              title="Lock records and require key again"
-                            >
-                              <Lock className="w-3.5 h-3.5 text-amber-400" />
-                              <span>Lock Chart</span>
-                            </button>
-                          )}
-                          <button
-                            onClick={() => setShowChatDrawer(true)}
-                            className="px-3.5 py-2 rounded-xl bg-cyan-600/20 hover:bg-cyan-600 text-cyan-300 hover:text-white border border-cyan-500/30 text-xs font-bold transition flex items-center space-x-1.5"
-                          >
-                            <MessageSquare className="w-3.5 h-3.5" />
-                            <span>Care Chat {unreadPatientsMap[activePatient.id] ? `(${unreadPatientsMap[activePatient.id]} new)` : ''}</span>
-                          </button>
-                          <button
-                            onClick={() => setShowScheduleModal(true)}
-                            className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition flex items-center space-x-1.5"
-                          >
-                            <Calendar className="w-3.5 h-3.5" />
-                            <span>Schedule Appointment</span>
-                          </button>
-                          <button
-                            onClick={() => setShowPrescribeModal(true)}
-                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center space-x-1.5"
-                          >
-                            <Pill className="w-3.5 h-3.5" />
-                            <span>Issue e-Prescription</span>
-                          </button>
+
+                        <div className="grid shrink-0 grid-cols-3 gap-2">
+                          <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-center">
+                            <div className="text-base font-bold text-blue-300">{patientConsultations.length}</div>
+                            <div className="text-[10px] uppercase tracking-wide text-slate-500">Visits</div>
+                          </div>
+                          <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-center">
+                            <div className="text-base font-bold text-emerald-300">{patientPrescriptions.length}</div>
+                            <div className="text-[10px] uppercase tracking-wide text-slate-500">Rx</div>
+                          </div>
+                          <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-center">
+                            <div className={`text-base font-bold ${patientFlags.length > 0 ? 'text-amber-300' : 'text-slate-300'}`}>
+                              {patientFlags.length}
+                            </div>
+                            <div className="text-[10px] uppercase tracking-wide text-slate-500">Flags</div>
+                          </div>
                         </div>
                       </div>
 
-                      {/* Zero-Knowledge Access Key Gate */}
-                      {!isPatientRecordsUnlocked(activePatient.id) ? (
-                        <div className="p-6 rounded-2xl bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 border border-amber-500/40 space-y-4">
-                          <div className="flex items-start space-x-3">
-                            <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center shrink-0">
-                              <Lock className="w-5 h-5 text-amber-400" />
-                            </div>
-                            <div className="space-y-1">
-                              <h3 className="text-sm font-bold text-white flex items-center space-x-2">
-                                <span>Patient Health Records Cryptographically Locked</span>
-                                <span className="px-2 py-0.5 rounded text-[9px] font-mono bg-amber-500/20 text-amber-300 border border-amber-500/40">HIPAA PRIVACY SHIELD</span>
-                              </h3>
-                              <p className="text-xs text-slate-400 leading-relaxed">
-                                Under patient sovereignty and zero-knowledge encryption policy, patient clinical histories, past SOAP notes, and sensitive prescription data are locked until you enter the patient&apos;s authorization key or active consultation authorization code.
-                              </p>
-                            </div>
+                      <div className="flex flex-wrap items-center gap-2 p-3">
+                        <button
+                          type="button"
+                          onClick={handleStartConsultation}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-blue-500"
+                        >
+                          <Video className="h-3.5 w-3.5" />
+                          <span>Start Video Call</span>
+                        </button>
+                        <Button icon={FileEdit} onClick={() => setShowSoapModal(true)}>SOAP Note</Button>
+                        <Button icon={FlaskConical} onClick={() => setShowDiagnosticsModal(true)}>Order Labs / Imaging</Button>
+                        <Button icon={ClipboardCheck} onClick={() => setShowPatientSummaryModal(true)}>Chart Summary</Button>
+                        <Button icon={Smartphone} onClick={handleSendSmsLink}>SMS Join Link</Button>
+                        {isPatientRecordsUnlocked(activePatient.id) && (
+                          <Button variant="ghost" icon={Lock} onClick={() => lockPatientRecords(activePatient.id)} className="ml-auto">
+                            Lock Chart
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Access gate, or the decrypted chart */}
+                    {!isPatientRecordsUnlocked(activePatient.id) ? (
+                      <div className="space-y-4 rounded-2xl border border-amber-500/40 bg-slate-900/90 p-5">
+                        <div className="flex items-start gap-3">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-500/30 bg-amber-500/10">
+                            <Lock className="h-4 w-4 text-amber-400" />
                           </div>
-
-                          <div className="bg-slate-950/80 rounded-xl p-4 border border-slate-800 space-y-3">
-                            <label className="block text-xs font-semibold text-slate-300">
-                              Enter Patient Cryptographic Access Key or 6-Digit Encounter PIN:
-                            </label>
-                            <div className="flex flex-col sm:flex-row gap-2">
-                              <div className="relative flex-1">
-                                <Key className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                                <input
-                                  type="text"
-                                  value={recordKeyInput}
-                                  onChange={e => {
-                                    setRecordKeyInput(e.target.value);
-                                    setRecordKeyError(null);
-                                  }}
-                                  onKeyDown={e => {
-                                    if (e.key === 'Enter') {
-                                      unlockPatientRecordsWithKey(activePatient.id, recordKeyInput);
-                                    }
-                                  }}
-                                  placeholder="e.g. KEY-A79B-89E2 or active encounter code"
-                                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 font-mono uppercase"
-                                />
-                              </div>
-                              <button
-                                onClick={() => unlockPatientRecordsWithKey(activePatient.id, recordKeyInput)}
-                                disabled={recordKeyBusy}
-                                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs transition flex items-center justify-center space-x-2 shadow-lg shadow-blue-600/20 disabled:opacity-50"
-                              >
-                                {recordKeyBusy ? (
-                                  <Activity className="w-4 h-4 animate-spin" />
-                                ) : (
-                                  <Unlock className="w-4 h-4" />
-                                )}
-                                <span>{recordKeyBusy ? 'Verifying Key...' : 'Unlock Records'}</span>
-                              </button>
-                            </div>
-
-                            {recordKeyError && (
-                              <div className="text-xs text-rose-400 flex items-center space-x-1.5">
-                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                                <span>{recordKeyError}</span>
-                              </div>
-                            )}
-
-                            <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-slate-400">
-                              <span className="text-slate-500">Quick Demo Key:</span>
-                              <button
-                                type="button"
-                                onClick={() => unlockPatientRecordsWithKey(activePatient.id, 'MED-KEY-2026')}
-                                className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-blue-400 border border-slate-700 font-mono text-[10px] transition"
-                              >
-                                MED-KEY-2026
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => unlockPatientRecordsWithKey(activePatient.id, 'PASS-0000')}
-                                className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-blue-400 border border-slate-700 font-mono text-[10px] transition"
-                              >
-                                PASS-0000
-                              </button>
-                            </div>
+                          <div>
+                            <h4 className="text-sm font-bold text-white">Patient health records are locked</h4>
+                            <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                              Clinical history, SOAP notes and prescriptions stay encrypted until the patient shares
+                              their access key or an active encounter PIN with you.
+                            </p>
                           </div>
                         </div>
-                      ) : (
-                        <>
-                          {/* Unlocked banner */}
-                          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between">
-                            <div className="flex items-center space-x-2 text-emerald-400 text-xs font-semibold">
-                              <Unlock className="w-4 h-4" />
-                              <span>Full Patient Clinical Record Unlocked & Decrypted for Doctor Review</span>
-                            </div>
-                            <span className="text-[10px] font-mono text-emerald-300">SESSION AUTHENTICATED</span>
+
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                          <div className="relative flex-1">
+                            <Key className="absolute left-3.5 top-1/2 w-4 h-4 -translate-y-1/2 text-slate-400" />
+                            <input
+                              type="text"
+                              value={recordKeyInput}
+                              onChange={e => {
+                                setRecordKeyInput(e.target.value);
+                                setRecordKeyError(null);
+                              }}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') {
+                                  unlockPatientRecordsWithKey(activePatient.id, recordKeyInput);
+                                }
+                              }}
+                              placeholder="Access key or 6-digit encounter PIN"
+                              className="w-full rounded-xl border border-slate-700 bg-slate-900 py-2.5 pl-10 pr-4 font-mono text-xs uppercase text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+                            />
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => unlockPatientRecordsWithKey(activePatient.id, recordKeyInput)}
+                            disabled={recordKeyBusy}
+                            className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-blue-500 disabled:opacity-50"
+                          >
+                            {recordKeyBusy ? <Activity className="h-4 w-4 animate-spin" /> : <Unlock className="h-4 w-4" />}
+                            <span>{recordKeyBusy ? 'Verifying…' : 'Unlock chart'}</span>
+                          </button>
+                        </div>
 
-                          {/* Clinical Cards Grid */}
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-
-                            {/* Recent Consultations */}
-                            <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3">
-                              <div className="flex items-center justify-between">
-                                <span className="text-xs font-bold text-white flex items-center space-x-1.5">
-                                  <Calendar className="w-4 h-4 text-blue-400" />
-                                  <span>Clinical Consultations ({patientConsultations.length})</span>
-                                </span>
-                              </div>
-                              {patientConsultations.length === 0 ? (
-                                <div className="text-center py-4 text-xs text-slate-500">No consultations recorded for this patient.</div>
-                              ) : (
-                                <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
-                                  {patientConsultations.map(c => (
-                                    <div key={c.id} className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs flex items-center justify-between">
-                                      <div>
-                                        <div className="font-semibold text-slate-200">{new Date(c.scheduledAt).toLocaleString()}</div>
-                                        <span className="px-1.5 py-0.5 rounded text-[9px] bg-slate-800 text-slate-400 font-mono">{c.status}</span>
-                                      </div>
-                                      <button
-                                        onClick={() => navigate(`/call/${c.id}`)}
-                                        className="px-2.5 py-1 rounded-lg bg-blue-600/30 text-blue-300 hover:bg-blue-600 hover:text-white font-bold text-[10px] transition"
-                                      >
-                                        Join Call
-                                      </button>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Active Prescriptions */}
-                            <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3">
-                              <div className="flex items-center justify-between">
-                                <span className="text-xs font-bold text-white flex items-center space-x-1.5">
-                                  <Pill className="w-4 h-4 text-emerald-400" />
-                                  <span>Active Prescriptions ({patientPrescriptions.length})</span>
-                                </span>
-                              </div>
-                              {patientPrescriptions.length === 0 ? (
-                                <div className="text-center py-4 text-xs text-slate-500">No prescriptions issued to this patient yet.</div>
-                              ) : (
-                                <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
-                                  {patientPrescriptions.map(rx => (
-                                    <div key={rx.id} className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs flex items-center justify-between">
-                                      <div>
-                                        <div className="font-bold text-slate-200">
-                                          {rx.items?.map((i: any) => i.medication).join(', ') || 'e-Prescription Order'}
-                                        </div>
-                                        <div className="text-[10px] text-slate-400">{new Date(rx.createdAt).toLocaleDateString()}</div>
-                                      </div>
-                                      <span className="px-2 py-0.5 rounded text-[9px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                                        {rx.status || 'ISSUED'}
-                                      </span>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
+                        {recordKeyError && (
+                          <div className="flex items-center gap-1.5 text-xs text-rose-400">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{recordKeyError}</span>
                           </div>
+                        )}
 
-                          {/* Triage & Clinical Flags Warning */}
-                          {patientFlags.length > 0 && (
-                            <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2">
-                              <div className="flex items-center space-x-2 text-amber-300 text-xs font-bold">
-                                <AlertTriangle className="w-4 h-4" />
-                                <span>Active Clinical Triage Alerts Registered by Nursing Staff</span>
-                              </div>
-                              <div className="flex flex-wrap gap-2">
-                                {patientFlags.map((flag, idx) => (
-                                  <span key={idx} className="px-2.5 py-1 rounded-xl bg-amber-500/20 text-amber-200 text-xs font-semibold border border-amber-500/40">
-                                    {flag.flagType || 'Abnormal Vitals Detected'}
-                                  </span>
+                        <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3 text-[11px] text-slate-400">
+                          <span className="text-slate-500">Demo keys:</span>
+                          <button
+                            type="button"
+                            onClick={() => unlockPatientRecordsWithKey(activePatient.id, 'MED-KEY-2026')}
+                            className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-blue-400 transition hover:bg-slate-700"
+                          >
+                            MED-KEY-2026
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => unlockPatientRecordsWithKey(activePatient.id, 'PASS-0000')}
+                            className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-blue-400 transition hover:bg-slate-700"
+                          >
+                            PASS-0000
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                          {/* Consultations */}
+                          <Panel
+                            title={`Consultations (${patientConsultations.length})`}
+                            icon={Calendar}
+                          >
+                            {patientConsultations.length === 0 ? (
+                              <EmptyState icon={Calendar} title="No consultations" description="No encounters recorded for this patient yet." />
+                            ) : (
+                              <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                                {patientConsultations.map(c => (
+                                  <div
+                                    key={c.id}
+                                    className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
+                                  >
+                                    <div>
+                                      <div className="font-semibold text-slate-200">{new Date(c.scheduledAt).toLocaleString()}</div>
+                                      <span className="font-mono text-[10px] text-slate-500">{handoffBadge(c.status).label}</span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => navigate(`/call/${c.id}`)}
+                                      className="rounded-lg bg-blue-600/30 px-2.5 py-1 text-[10px] font-bold text-blue-300 transition hover:bg-blue-600 hover:text-white"
+                                    >
+                                      Join Call
+                                    </button>
+                                  </div>
                                 ))}
                               </div>
+                            )}
+                          </Panel>
+
+                          {/* Prescriptions */}
+                          <Panel
+                            title={`Prescriptions (${patientPrescriptions.length})`}
+                            icon={Pill}
+                            actions={
+                              <Button variant="ghost" icon={FileText} onClick={() => navigate('/prescriptions')}>
+                                Ledger
+                              </Button>
+                            }
+                          >
+                            {patientPrescriptions.length === 0 ? (
+                              <EmptyState icon={Pill} title="No prescriptions" description="No prescriptions have been issued to this patient." />
+                            ) : (
+                              <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                                {patientPrescriptions.map(rx => (
+                                  <div
+                                    key={rx.id}
+                                    className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="truncate font-semibold text-slate-200">
+                                        {rx.items?.map((i: any) => i.medication).join(', ') || 'e-Prescription order'}
+                                      </div>
+                                      <div className="text-[10px] text-slate-400">{new Date(rx.createdAt).toLocaleDateString()}</div>
+                                    </div>
+                                    <Badge tone={(rx.status || 'ISSUED') === 'DISPENSED' ? 'success' : 'neutral'}>{rx.status || 'ISSUED'}</Badge>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </Panel>
+                        </div>
+
+                        {patientFlags.length > 0 && (
+                          <Panel title="Clinical flags" icon={AlertTriangle} description="Raised by the nursing or triage station.">
+                            <div className="flex flex-wrap gap-2">
+                              {patientFlags.map((flag, idx) => (
+                                <span
+                                  key={idx}
+                                  className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-200"
+                                >
+                                  {flag.flagType || 'Abnormal vitals detected'}
+                                </span>
+                              ))}
                             </div>
-                          )}
-                        </>
-                      )}
-                    </div>
+                          </Panel>
+                        )}
+                      </>
+                    )}
                   </>
                 ) : (
-                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-12 text-center text-slate-500">
-                    <User className="w-12 h-12 mx-auto mb-3 text-slate-600" />
-                    <p className="text-sm font-semibold">Select a patient from the directory to begin clinical encounter.</p>
+                  <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-12 text-center">
+                    <Stethoscope className="mx-auto mb-3 h-10 w-10 text-slate-600" />
+                    <p className="text-sm font-semibold text-slate-300">No patient selected</p>
+                    <p className="mt-1 text-xs text-slate-500">Choose a patient from the list to open their chart.</p>
                   </div>
                 )}
               </div>
