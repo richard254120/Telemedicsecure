@@ -22,6 +22,7 @@ import {
   RefreshCw,
   Search,
   ChevronDown,
+  ChevronUp,
   Activity,
   FileText,
   KeyRound,
@@ -310,6 +311,8 @@ export default function DoctorDashboard() {
   // Real-Time Patient Chat Notifications State
   const [notifications, setNotifications] = useState<any[]>([]);
   const [showNotificationsDropdown, setShowNotificationsDropdown] = useState<boolean>(false);
+  // Collapsed by default so each tab's own content starts above the fold.
+  const [patientBarExpanded, setPatientBarExpanded] = useState(false);
   const [incomingToast, setIncomingToast] = useState<any | null>(null);
   const [unreadPatientsMap, setUnreadPatientsMap] = useState<Record<string, number>>({});
 
@@ -1061,12 +1064,12 @@ export default function DoctorDashboard() {
 
   const doctorTabs: NavTab[] = [
     { id: 'overview', label: 'Command Center', caption: 'Today at a glance', group: 'Physician Station', icon: LayoutDashboard },
-    { id: 'patient-hub', label: 'Patient Clinical Workspace', caption: 'Directory & active patient', group: 'Physician Station', icon: Stethoscope },
-    { id: 'schedule', label: 'Consultations & Schedule', caption: 'Upcoming visits', group: 'Physician Station', icon: Calendar },
-    { id: 'eprescribe', label: 'e-Prescriptions (EPCS)', caption: 'Signed prescriptions', group: 'Physician Station', icon: Pill },
-    { id: 'diagnostics', label: 'Lab & Imaging Requisitions', caption: 'Orders & results', group: 'Physician Station', icon: FlaskConical },
-    { id: 'vitals', label: 'Telemetry Vitals & Flags', caption: 'Clinical flags', group: 'Physician Station', icon: HeartPulse },
-    { id: 'records', label: 'Diagnostic Records', caption: 'SOAP & notes', group: 'Physician Station', icon: FileText },
+    { id: 'patient-hub', label: 'Patient Workspace', caption: 'Directory & active patient', group: 'Physician Station', icon: Stethoscope },
+    { id: 'schedule', label: 'Consultations', caption: 'Bookings & encounters', group: 'Physician Station', icon: Calendar },
+    { id: 'eprescribe', label: 'e-Prescriptions', caption: 'Signed prescriptions (EPCS)', group: 'Physician Station', icon: Pill },
+    { id: 'diagnostics', label: 'Lab & Imaging', caption: 'Requisitions & results', group: 'Physician Station', icon: FlaskConical },
+    { id: 'vitals', label: 'Vitals & Flags', caption: 'Telemetry & clinical alerts', group: 'Physician Station', icon: HeartPulse },
+    { id: 'records', label: 'Records & Notes', caption: 'SOAP & diagnostic notes', group: 'Physician Station', icon: FileText },
     { id: 'shared', label: 'Shared With Me', caption: 'Temporary patient access', group: 'Physician Station', icon: KeyRound },
   ];
   const nav: NavGroup[] = buildStationNav('DOCTOR', doctorTabs);
@@ -1201,33 +1204,38 @@ export default function DoctorDashboard() {
         )}
 
         {/* ============================================================== */}
-        {/* INTERACTIVE PATIENT SELECTOR COMMAND BAR (hidden on overview and  */}
-        {/* on the patient workspace, which has its own patient selector)   */}
+        {/* COMPACT PATIENT CONTEXT BAR (hidden on overview and on the      */}
+        {/* patient workspace, which has its own directory + selector)      */}
         {/* ============================================================== */}
         {activeTab !== 'overview' && activeTab !== 'patient-hub' && (
-        <div className="bg-slate-900/90 border border-blue-500/30 rounded-3xl p-5 shadow-xl space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400">
-                <User className="w-5 h-5" />
+        <div className="bg-slate-900/90 border border-blue-500/30 rounded-2xl shadow-lg">
+          <div className="flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="w-9 h-9 shrink-0 rounded-xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400">
+                <User className="w-4 h-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="text-[10px] font-bold tracking-wider uppercase text-blue-400">
-                  Clinical Patient Command Center
+                  Active patient
                 </span>
-                <h3 className="text-sm font-bold text-white">
-                  Active Patient: {activePatient ? `${activePatient.firstName} ${activePatient.lastName}` : 'No Patient Selected'}
+                <h3 className="truncate text-sm font-bold text-white">
+                  {activePatient ? `${activePatient.firstName} ${activePatient.lastName}` : 'No patient selected'}
+                  {activePatient && (
+                    <span className="ml-2 font-mono text-[11px] font-normal text-slate-400">
+                      #{activePatient.id.substring(0, 10)}
+                    </span>
+                  )}
                 </h3>
               </div>
             </div>
 
-            {/* Quick Dropdown Selector */}
-            <div className="flex items-center gap-3 w-full sm:w-auto">
-              <div className="relative flex-1 sm:w-80">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="relative w-full sm:w-72">
                 <select
                   value={selectedPatientId}
                   onChange={e => setSelectedPatientId(e.target.value)}
-                  className="w-full bg-slate-950 border border-blue-500/40 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-blue-500 appearance-none font-semibold cursor-pointer pr-10"
+                  aria-label="Select active patient"
+                  className="w-full bg-slate-950 border border-blue-500/40 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-blue-500 appearance-none font-semibold cursor-pointer pr-9"
                 >
                   {filteredPatients.length === 0 ? (
                     <option value="">No patients found</option>
@@ -1242,16 +1250,31 @@ export default function DoctorDashboard() {
                 <ChevronDown className="w-4 h-4 text-blue-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
 
-              <div className="text-xs text-slate-400 whitespace-nowrap hidden lg:block">
-                Total Patients: <span className="font-mono font-bold text-white">{patients.length}</span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleStartConsultation}
+                  className="px-3 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold transition flex items-center space-x-1.5 shadow-md shadow-blue-600/20"
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  <span>Start Call</span>
+                </button>
+                <button
+                  onClick={() => setPatientBarExpanded(open => !open)}
+                  aria-expanded={patientBarExpanded}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-blue-300 border border-blue-500/30 text-xs font-bold transition flex items-center space-x-1.5"
+                  title="Patient details and chart actions"
+                >
+                  {patientBarExpanded ? <ChevronUp className="w-3.5 h-3.5 text-blue-400" /> : <ChevronDown className="w-3.5 h-3.5 text-blue-400" />}
+                  <span>{patientBarExpanded ? 'Hide details' : 'Chart & actions'}</span>
+                </button>
               </div>
             </div>
           </div>
 
-          {/* Active Patient Dossier Banner & Rapid Action Controls */}
-          {activePatient && (
-            <div className="pt-4 border-t border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          {/* Dossier + rapid clinical actions, only when the doctor asks for them */}
+          {patientBarExpanded && activePatient && (
+            <div className="border-t border-slate-800 p-3.5 space-y-3 animate-fadeIn">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                 <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800">
                   <div className="text-[10px] text-slate-500 uppercase font-semibold">Patient MRN</div>
                   <div className="font-mono text-white text-[11px] font-bold truncate">#{activePatient.id.substring(0, 10)}</div>
@@ -1270,15 +1293,7 @@ export default function DoctorDashboard() {
                 </div>
               </div>
 
-              {/* Patient Rapid Clinical Actions */}
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={handleStartConsultation}
-                  className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold transition flex items-center space-x-1.5 shadow-md shadow-blue-600/20"
-                >
-                  <Video className="w-3.5 h-3.5" />
-                  <span>Start Video Call</span>
-                </button>
                 <button
                   onClick={async () => {
                     const target = patientConsultations.find(c => c.status === 'SCHEDULED' || c.status === 'IN_PROGRESS');
@@ -1342,6 +1357,9 @@ export default function DoctorDashboard() {
                   <ClipboardCheck className="w-3.5 h-3.5 text-indigo-400" />
                   <span>Clinical Summary</span>
                 </button>
+                <div className="ml-auto text-[11px] text-slate-500 hidden lg:block">
+                  Panel: <span className="font-mono font-bold text-slate-300">{patients.length}</span> patients
+                </div>
               </div>
             </div>
           )}
@@ -1404,10 +1422,9 @@ export default function DoctorDashboard() {
             {/* Quick actions */}
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-mono uppercase tracking-wider text-slate-500 mr-1">Quick actions</span>
-              <Button variant="secondary" icon={Calendar} onClick={() => setShowScheduleModal(true)}>Schedule Visit</Button>
-              <Button variant="success" icon={Pill} onClick={() => setShowPrescribeModal(true)}>e-Prescribe</Button>
               <Button variant="ghost" icon={FlaskConical} onClick={() => setShowDiagnosticsModal(true)}>Order Diagnostics</Button>
               <Button variant="ghost" icon={FileText} onClick={() => setActiveTab('records')}>New Record / SOAP</Button>
+              <Button variant="ghost" icon={Stethoscope} onClick={() => setActiveTab('patient-hub')}>Open Patient Chart</Button>
             </div>
 
             {/* Prioritised to-do queue */}
