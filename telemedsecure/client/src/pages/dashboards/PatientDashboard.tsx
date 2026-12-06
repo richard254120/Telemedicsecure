@@ -46,17 +46,28 @@ import Shell from '../../dashboard-shell/Shell';
 import { VERIFICATION_GROUP, accentForRole, brandSubtitleForRole } from '../../dashboard-shell/navConfig';
 import { Button, ErrorState, Panel, Badge, SecretField, Field, EmptyState, INPUT_CLASS } from '../../dashboard-shell/ui';
 import { get as apiGet, post as apiPost, patch as apiPatch, errorMessage } from '../../dashboard-shell/transport';
+import { useNow } from '../../dashboard-shell/hooks/useNow';
 import type { CountChip, NavGroup, NavTab } from '../../dashboard-shell/types';
 import { handoffBadge } from '../../dashboard-shell/handoff';
 import NotificationBell from '../../dashboard-shell/NotificationBell';
 
+/** The consultation fields this dashboard actually renders. */
+type PatientAppointment = {
+  id: string;
+  status: string;
+  scheduledAt: string;
+  doctor?: { firstName: string; lastName: string } | null;
+  declineReason?: string;
+  cancelReason?: string;
+};
+
 export default function PatientDashboard() {
   const navigate = useNavigate();
   const { user, getAuthHeaders, logout } = useAuth();
-  const [activeTab, setActiveTab] = useState<'appointments' | 'vitals' | 'records' | 'prescriptions' | 'consent' | 'billing' | 'access'>(() => {
+  const [activeTab, setActiveTab] = useState<'overview' | 'appointments' | 'vitals' | 'records' | 'prescriptions' | 'consent' | 'billing' | 'access'>(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
-    if (t === 'vitals' || t === 'records' || t === 'prescriptions' || t === 'consent' || t === 'billing' || t === 'access') return t;
-    return 'appointments';
+    if (t === 'overview' || t === 'appointments' || t === 'vitals' || t === 'records' || t === 'prescriptions' || t === 'consent' || t === 'billing' || t === 'access') return t;
+    return 'overview';
   });
 
   // State
@@ -529,6 +540,7 @@ export default function PatientDashboard() {
   };
 
   const patientTabs: NavTab[] = [
+    { id: 'overview', label: 'My Health', caption: 'Today at a glance', group: 'Patient Portal', icon: Activity },
     { id: 'appointments', label: 'Appointments', caption: 'Your telemedicine visits', group: 'Patient Portal', icon: Calendar },
     { id: 'vitals', label: 'Vital Signs', caption: 'Nurse vitals & doctor key sharing', group: 'Patient Portal', icon: HeartPulse },
     { id: 'records', label: 'Medical Records', caption: 'Encrypted health record', group: 'Patient Portal', icon: FileText },
@@ -539,6 +551,7 @@ export default function PatientDashboard() {
   ];
   const nav: NavGroup[] = [{ name: 'Patient Portal', tabs: patientTabs }, VERIFICATION_GROUP];
   const counts: Record<string, CountChip> = {
+    overview: { value: appointments.filter((a) => !['CANCELLED', 'COMPLETED', 'DECLINED'].includes(a.status)).length, status: 'success' },
     appointments: { value: appointments.length, status: 'success' },
     vitals: { value: myVitals.length, status: 'success' },
     records: { value: records.length, status: 'success' },
@@ -547,6 +560,110 @@ export default function PatientDashboard() {
     consent: { value: consents.length, status: 'success' },
     access: { value: grants.filter((g) => g.effectiveStatus === 'ACTIVE').length, status: 'success' },
   };
+  const now = useNow(60_000);
+  const greeting = new Date(now).getHours() < 12 ? 'Good morning' : new Date(now).getHours() < 18 ? 'Good afternoon' : 'Good evening';
+
+  /** Soonest first; closed encounters (cancelled/declined/completed/past) drop out of Upcoming. */
+  const sortedAppointments = useMemo(
+    () => [...appointments].sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime()),
+    [appointments],
+  );
+  const upcomingAppointments = useMemo(
+    () => sortedAppointments.filter((a) =>
+      new Date(a.scheduledAt).getTime() >= now && !['CANCELLED', 'COMPLETED', 'DECLINED'].includes(a.status),
+    ),
+    [sortedAppointments, now],
+  );
+  const pastAppointments = useMemo(
+    () => sortedAppointments
+      .filter((a) => !upcomingAppointments.some((u) => u.id === a.id))
+      .sort((a, b) => new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime()),
+    [sortedAppointments, upcomingAppointments],
+  );
+  const nextAppointment = upcomingAppointments[0] ?? null;
+
+  const latestVitals = useMemo(
+    () => [...myVitals].sort((a, b) =>
+      new Date(b.sentToPatientAt || b.createdAt).getTime() - new Date(a.sentToPatientAt || a.createdAt).getTime(),
+    )[0] ?? null,
+    [myVitals],
+  );
+  const latestPrescription = useMemo(
+    () => [...prescriptions].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0] ?? null,
+    [prescriptions],
+  );
+  const latestRecord = useMemo(
+    () => [...records].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0] ?? null,
+    [records],
+  );
+  const activeRxCount = useMemo(
+    () => prescriptions.filter((r) => (r.status || '').toUpperCase() !== 'CANCELLED').length,
+    [prescriptions],
+  );
+  const balanceDue = useMemo(
+    () => patientInvoices
+      .filter((i) => i.status !== 'PAID' && i.status !== 'CANCELLED')
+      .reduce((acc, i) => acc + (i.patientDue || 0), 0),
+    [patientInvoices],
+  );
+
+  /** One appointment row, shared by the Upcoming and Past lists. */
+  const appointmentCard = (app: PatientAppointment): React.ReactNode => {
+    const badge = handoffBadge(app.status);
+    const cancellable = ['PENDING', 'CONFIRMED', 'SCHEDULED'].includes(app.status);
+    const joinable = ['CONFIRMED', 'SCHEDULED', 'IN_PROGRESS'].includes(app.status);
+    return (
+      <div
+        key={app.id}
+        className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-800/60 p-4 transition hover:border-cyan-500/40 md:flex-row md:items-center md:justify-between"
+      >
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={badge.tone}>{badge.label}</Badge>
+            <span className="font-mono text-[11px] text-slate-500">#{app.id.substring(0, 8)}</span>
+          </div>
+          <p className="text-sm font-semibold text-white">
+            {app.doctor ? `Dr. ${app.doctor.firstName} ${app.doctor.lastName}` : 'Assigned physician'}
+          </p>
+          <p className="flex items-center gap-1.5 text-xs text-slate-400">
+            <Clock className="h-3.5 w-3.5" />
+            {new Date(app.scheduledAt).toLocaleString()}
+          </p>
+          {app.status === 'PENDING' && (
+            <p className="text-[11px] text-amber-300">Awaiting clinician confirmation.</p>
+          )}
+          {app.status === 'DECLINED' && app.declineReason && (
+            <p className="text-[11px] text-rose-300">Declined: {app.declineReason}</p>
+          )}
+          {app.status === 'CANCELLED' && app.cancelReason && (
+            <p className="text-[11px] text-slate-400">Cancelled: {app.cancelReason}</p>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          {joinable && (
+            <button
+              onClick={() => navigate(`/waiting-room/${app.id}`)}
+              className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs transition flex items-center space-x-1.5 shadow-md shadow-blue-600/20"
+            >
+              <Video className="w-4 h-4" />
+              <span>Join call</span>
+            </button>
+          )}
+          {cancellable && (
+            <button
+              onClick={() => openCancelModal(app)}
+              className="px-3.5 py-2 rounded-xl bg-slate-700 hover:bg-rose-600/80 text-white font-semibold text-xs transition flex items-center space-x-1.5"
+            >
+              <Ban className="w-4 h-4" />
+              <span>Cancel</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const signOut = () => { logout(); navigate('/login', { replace: true }); };
   const joinActiveCall = () => {
     const active = appointments.find(a => a.status === 'IN_PROGRESS') || appointments.find(a => a.status === 'SCHEDULED') || appointments[0];
@@ -604,104 +721,305 @@ export default function PatientDashboard() {
           </div>
         )}
 
-        {/* Tab 1: Appointments */}
-        {activeTab === 'appointments' && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-white flex items-center space-x-2">
-                <Calendar className="w-5 h-5 text-cyan-400" />
-                <span>Your Telemedicine Consultations</span>
+        {/* Tab: Overview — the patient's landing page */}
+        {activeTab === 'overview' && (
+          <div className="space-y-6">
+            <div>
+              <h2 className="text-lg font-bold text-white">
+                {greeting}, {user?.firstName}
               </h2>
+              <p className="text-xs text-slate-400">
+                Your care at a glance — your next visit, latest results, and anything waiting on you.
+              </p>
+            </div>
+
+            {/* At-a-glance figures */}
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {[
+                {
+                  label: 'Next visit',
+                  value: nextAppointment
+                    ? new Date(nextAppointment.scheduledAt).toLocaleDateString([], { month: 'short', day: 'numeric' })
+                    : '—',
+                  hint: nextAppointment
+                    ? new Date(nextAppointment.scheduledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    : 'Nothing booked',
+                  icon: Calendar,
+                  tone: 'text-cyan-300',
+                  onClick: () => setActiveTab('appointments'),
+                },
+                {
+                  label: 'Prescriptions',
+                  value: activeRxCount,
+                  hint: 'On your record',
+                  icon: Pill,
+                  tone: 'text-emerald-300',
+                  onClick: () => setActiveTab('prescriptions'),
+                },
+                {
+                  label: 'Balance due',
+                  value: `$${balanceDue.toFixed(2)}`,
+                  hint: 'Unpaid statements',
+                  icon: CreditCard,
+                  tone: 'text-amber-300',
+                  onClick: () => setActiveTab('billing'),
+                },
+                {
+                  label: 'Shared keys',
+                  value: grants.filter((g) => g.effectiveStatus === 'ACTIVE').length,
+                  hint: 'Active access grants',
+                  icon: KeyRound,
+                  tone: 'text-purple-300',
+                  onClick: () => setActiveTab('access'),
+                },
+              ].map(({ label, value, hint, icon: Icon, tone, onClick }) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={onClick}
+                  className="rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-left transition hover:border-slate-700 hover:bg-slate-800/60"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-slate-500">{label}</span>
+                    <Icon className={`h-4 w-4 ${tone}`} />
+                  </div>
+                  <p className="mt-1 text-2xl font-bold text-white">{value}</p>
+                  <p className="text-[11px] text-slate-500">{hint}</p>
+                </button>
+              ))}
+            </div>
+
+            <div className="grid gap-4 lg:grid-cols-2">
+              {/* Next appointment */}
+              <Panel title="Next appointment" icon={Calendar} description="Your soonest booked consultation.">
+                {nextAppointment ? (
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-white">
+                          {nextAppointment.doctor ? `Dr. ${nextAppointment.doctor.firstName} ${nextAppointment.doctor.lastName}` : 'Assigned physician'}
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          {new Date(nextAppointment.scheduledAt).toLocaleString()}
+                        </p>
+                      </div>
+                      <Badge tone={handoffBadge(nextAppointment.status).tone}>{handoffBadge(nextAppointment.status).label}</Badge>
+                    </div>
+                    {nextAppointment.status === 'PENDING' && (
+                      <p className="text-[11px] text-amber-300">Awaiting clinician confirmation.</p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {['CONFIRMED', 'SCHEDULED', 'IN_PROGRESS'].includes(nextAppointment.status) && (
+                        <Button variant="primary" icon={Video} onClick={() => navigate(`/waiting-room/${nextAppointment.id}`)}>
+                          Join call
+                        </Button>
+                      )}
+                      {['PENDING', 'CONFIRMED', 'SCHEDULED'].includes(nextAppointment.status) && (
+                        <Button variant="ghost" icon={Ban} onClick={() => openCancelModal(nextAppointment)}>
+                          Cancel
+                        </Button>
+                      )}
+                      <Button variant="secondary" icon={PlusCircle} onClick={() => setShowBookModal(true)}>
+                        Book another
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="py-4 text-center">
+                    <Calendar className="mx-auto h-8 w-8 text-slate-600" />
+                    <p className="mt-2 text-xs font-semibold text-slate-300">Nothing booked</p>
+                    <p className="text-[11px] text-slate-500">Book a consultation to see it here.</p>
+                    <Button variant="secondary" icon={PlusCircle} onClick={() => setShowBookModal(true)}>
+                      Book consultation
+                    </Button>
+                  </div>
+                )}
+              </Panel>
+
+              {/* Latest vitals */}
+              <Panel title="Latest vital signs" icon={HeartPulse} description="Most recent measurements shared by your nurse.">
+                {latestVitals ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {[
+                        { label: 'Blood pressure', value: `${latestVitals.vitals?.bpSystolic ?? '—'}/${latestVitals.vitals?.bpDiastolic ?? '—'}`, unit: 'mmHg' },
+                        { label: 'Heart rate', value: latestVitals.vitals?.heartRate ?? '—', unit: 'bpm' },
+                        { label: 'SpO₂', value: latestVitals.vitals?.spO2 ?? '—', unit: '%' },
+                        { label: 'Temperature', value: latestVitals.vitals?.temp ?? '—', unit: '°C' },
+                      ].map(({ label, value, unit }) => (
+                        <div key={label} className="rounded-xl border border-slate-800 bg-slate-950/50 p-2.5">
+                          <span className="block font-mono text-[10px] uppercase tracking-wider text-slate-500">{label}</span>
+                          <span className="font-mono text-sm font-bold text-white">{value}</span>
+                          <span className="ml-1 text-[10px] text-slate-500">{unit}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] text-slate-400">
+                        Captured {new Date(latestVitals.sentToPatientAt || latestVitals.createdAt).toLocaleString()}
+                        {latestVitals.capturedBy ? ` by ${latestVitals.capturedBy.firstName} ${latestVitals.capturedBy.lastName}` : ''}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('vitals')}
+                        className="shrink-0 text-[11px] font-semibold text-cyan-400 hover:text-cyan-300"
+                      >
+                        View all →
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="py-4 text-center">
+                    <HeartPulse className="mx-auto h-8 w-8 text-slate-600" />
+                    <p className="mt-2 text-xs font-semibold text-slate-300">No vitals yet</p>
+                    <p className="text-[11px] text-slate-500">They appear once your nurse sends them to your portal.</p>
+                  </div>
+                )}
+              </Panel>
+            </div>
+
+            <div className="grid gap-4 lg:grid-cols-2">
+              {/* Latest prescription */}
+              <Panel title="Latest prescription" icon={Pill} description="Most recently issued e-prescription.">
+                {latestPrescription ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge tone={latestPrescription.status === 'DISPENSED' ? 'success' : latestPrescription.status === 'ISSUED' ? 'info' : 'warning'}>
+                        {latestPrescription.status}
+                      </Badge>
+                      <span className="font-mono text-[11px] text-slate-500">
+                        {new Date(latestPrescription.createdAt).toLocaleDateString()}
+                      </span>
+                    </div>
+                    {latestPrescription.items?.slice(0, 2).map((item: { id: string; medication: string; dosage?: string }) => (
+                      <p key={item.id} className="text-xs text-slate-300">
+                        <span className="font-semibold text-cyan-300">{item.medication}</span>
+                        {item.dosage ? ` — ${item.dosage}` : ''}
+                      </p>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('prescriptions')}
+                      className="text-[11px] font-semibold text-cyan-400 hover:text-cyan-300"
+                    >
+                      View all prescriptions →
+                    </button>
+                  </div>
+                ) : (
+                  <div className="py-4 text-center">
+                    <Pill className="mx-auto h-8 w-8 text-slate-600" />
+                    <p className="mt-2 text-xs font-semibold text-slate-300">No prescriptions</p>
+                    <p className="text-[11px] text-slate-500">Signed prescriptions from your clinician appear here.</p>
+                  </div>
+                )}
+              </Panel>
+
+              {/* Latest record */}
+              <Panel title="Latest clinical record" icon={FileText} description="Most recent encrypted note on your chart.">
+                {latestRecord ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] text-slate-400">Record #{latestRecord.id.substring(0, 8)}</span>
+                      <span className="font-mono text-[11px] text-slate-500">
+                        {new Date(latestRecord.createdAt).toLocaleDateString()}
+                      </span>
+                    </div>
+                    <p className="line-clamp-2 rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 font-mono text-[11px] text-slate-300">
+                      {latestRecord.data || 'Encrypted diagnostic notes and consultation summary.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('records')}
+                      className="text-[11px] font-semibold text-cyan-400 hover:text-cyan-300"
+                    >
+                      View all records →
+                    </button>
+                  </div>
+                ) : (
+                  <div className="py-4 text-center">
+                    <FileText className="mx-auto h-8 w-8 text-slate-600" />
+                    <p className="mt-2 text-xs font-semibold text-slate-300">No records yet</p>
+                    <p className="text-[11px] text-slate-500">Notes your physician files will appear here.</p>
+                  </div>
+                )}
+              </Panel>
+            </div>
+
+            {/* Quick actions */}
+            <Panel title="Quick actions" icon={Activity} description="The tasks patients use most.">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="secondary" icon={PlusCircle} onClick={() => setShowBookModal(true)}>Book consultation</Button>
+                <Button variant="ghost" icon={MessageSquare} onClick={() => setShowChatDrawer(true)}>Care chat</Button>
+                <Button variant="ghost" icon={ClipboardCheck} onClick={() => setShowHealthSummaryModal(true)}>Clinical summary</Button>
+                <Button variant="ghost" icon={KeyRound} onClick={() => setActiveTab('access')}>Share access</Button>
+              </div>
+            </Panel>
+          </div>
+        )}
+
+        {/* Tab: Appointments — upcoming first, closed encounters below */}
+        {activeTab === 'appointments' && (
+          <div className="space-y-6">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="flex items-center space-x-2 text-lg font-bold text-white">
+                  <Calendar className="w-5 h-5 text-cyan-400" />
+                  <span>Your Consultations</span>
+                </h2>
+                <p className="text-xs text-slate-400">
+                  {upcomingAppointments.length} upcoming · {pastAppointments.length} past
+                </p>
+              </div>
               <button
                 onClick={() => setShowBookModal(true)}
-                className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition flex items-center space-x-1.5 shadow-md shadow-emerald-600/20"
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition flex items-center space-x-1.5 shadow-md shadow-emerald-600/20 self-start sm:self-auto"
               >
                 <PlusCircle className="w-3.5 h-3.5" />
-                <span>Book New Consultation</span>
+                <span>Book new consultation</span>
               </button>
             </div>
 
             {appointments.length === 0 ? (
-              <div className="bg-slate-800/60 border border-slate-700/60 rounded-3xl p-8 text-center space-y-3">
-                <Calendar className="w-12 h-12 text-slate-500 mx-auto" />
-                <p className="text-sm text-slate-400">No scheduled consultations found on record.</p>
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center space-y-3">
+                <Calendar className="w-12 h-12 text-slate-600 mx-auto" />
+                <p className="text-sm font-semibold text-slate-300">No consultations on record</p>
+                <p className="text-xs text-slate-500">Book a visit and it will show up here with its status and join link.</p>
                 <button
                   onClick={() => setShowBookModal(true)}
                   className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition"
                 >
-                  Schedule Your First Appointment
+                  Schedule your first appointment
                 </button>
               </div>
             ) : (
-              <div className="grid gap-4">
-                {appointments.map(app => {
-                  const badge = handoffBadge(app.status);
-                  const cancellable = ['PENDING', 'CONFIRMED', 'SCHEDULED'].includes(app.status);
-                  const toneClass =
-                    badge.tone === 'success' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-                    : badge.tone === 'danger' ? 'bg-rose-500/20 text-rose-300 border-rose-500/30'
-                    : badge.tone === 'warning' ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-                    : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30';
-                  return (
-                  <div
-                    key={app.id}
-                    className="p-6 rounded-3xl bg-slate-800/80 border border-slate-700/80 hover:border-cyan-500/50 transition shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center space-x-2">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${toneClass}`}>
-                          {badge.label}
-                        </span>
-                        <span className="text-xs text-slate-400 font-mono">
-                          ID: {app.id.substring(0, 8)}...
-                        </span>
-                      </div>
-                      <h3 className="text-base font-bold text-white">
-                        {app.doctor ? `Dr. ${app.doctor.firstName} ${app.doctor.lastName}` : 'Assigned Physician'}
-                      </h3>
-                      <p className="text-xs text-slate-400 flex items-center space-x-1.5">
-                        <Clock className="w-3.5 h-3.5" />
-                        <span>{new Date(app.scheduledAt).toLocaleString()}</span>
-                      </p>
-                      {app.status === 'DECLINED' && app.declineReason && (
-                        <p className="text-[11px] text-rose-300">Declined: {app.declineReason}</p>
-                      )}
-                      {app.status === 'CANCELLED' && app.cancelReason && (
-                        <p className="text-[11px] text-slate-400">Cancelled: {app.cancelReason}</p>
-                      )}
-                      {app.status === 'PENDING' && (
-                        <p className="text-[11px] text-amber-300">Awaiting clinician confirmation.</p>
-                      )}
+              <>
+                <section className="space-y-2">
+                  <h3 className="font-mono text-[10px] uppercase tracking-wider text-slate-500">Upcoming</h3>
+                  {upcomingAppointments.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-slate-800 px-4 py-6 text-center text-xs text-slate-400">
+                      No upcoming visits.{' '}
+                      <button
+                        onClick={() => setShowBookModal(true)}
+                        className="font-semibold text-cyan-400 hover:text-cyan-300 hover:underline"
+                      >
+                        Book one
+                      </button>
                     </div>
+                  ) : (
+                    <div className="grid gap-3">{upcomingAppointments.map(appointmentCard)}</div>
+                  )}
+                </section>
 
-                    <div className="flex items-center gap-3">
-                      {cancellable && (
-                        <button
-                          onClick={() => openCancelModal(app)}
-                          className="px-4 py-2.5 rounded-xl bg-slate-700 hover:bg-rose-600/80 text-white font-semibold text-xs transition flex items-center space-x-1.5"
-                        >
-                          <Ban className="w-4 h-4" />
-                          <span>Cancel</span>
-                        </button>
-                      )}
-                      {(app.status === 'CONFIRMED' || app.status === 'SCHEDULED' || app.status === 'IN_PROGRESS') && (
-                        <button
-                          onClick={() => navigate(`/waiting-room/${app.id}`)}
-                          className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs transition shadow-lg shadow-blue-600/30 flex items-center space-x-1.5"
-                        >
-                          <Video className="w-4 h-4" />
-                          <span>Join Call</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  );
-                })}
-              </div>
+                {pastAppointments.length > 0 && (
+                  <section className="space-y-2">
+                    <h3 className="font-mono text-[10px] uppercase tracking-wider text-slate-500">Past &amp; closed</h3>
+                    <div className="grid gap-3">{pastAppointments.map(appointmentCard)}</div>
+                  </section>
+                )}
+              </>
             )}
           </div>
         )}
-
         {/* Tab: Vital Signs (received from Nurse -> choose preferred doctor & issue key) */}
         {activeTab === 'vitals' && (
           <div className="space-y-6">
