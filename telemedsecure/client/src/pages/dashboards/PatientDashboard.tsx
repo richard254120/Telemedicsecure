@@ -40,6 +40,7 @@ import {
   Activity
 } from 'lucide-react';
 import { PrescriptionDocumentModal } from '../../components/PrescriptionDocumentModal';
+import { PrescriptionAuditTrail } from '../../components/PrescriptionAuditTrail';
 import { TwoFactorSetupModal } from '../../components/TwoFactorSetupModal';
 import { ClinicalChatDrawer } from '../../components/ClinicalChatDrawer';
 import Shell from '../../dashboard-shell/Shell';
@@ -73,7 +74,6 @@ export default function PatientDashboard() {
   // State
   const [appointments, setAppointments] = useState<any[]>([]);
   const [myVitals, setMyVitals] = useState<any[]>([]);
-  const [auditTrail, setAuditTrail] = useState<{ stages: any[]; events: any[] }>({ stages: [], events: [] });
   const [records, setRecords] = useState<any[]>([]);
   const [prescriptions, setPrescriptions] = useState<any[]>([]);
   const [consents, setConsents] = useState<any[]>([]);
@@ -377,14 +377,13 @@ export default function PatientDashboard() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [appRes, recRes, rxRes, conRes, invRes, vitalsRes, auditRes] = await Promise.all([
+      const [appRes, recRes, rxRes, conRes, invRes, vitalsRes] = await Promise.all([
         apiGet<any[]>(getAuthHeaders, '/consultations', 'Failed to load appointments'),
         apiGet<any[]>(getAuthHeaders, '/medical-records', 'Failed to load records'),
         apiGet<any[]>(getAuthHeaders, '/prescriptions', 'Failed to load prescriptions'),
         apiGet<any[]>(getAuthHeaders, '/gdpr/consent', 'Failed to load consent settings'),
         apiGet<any[]>(getAuthHeaders, '/billing/invoices', 'Failed to load invoices'),
-        apiGet<any[]>(getAuthHeaders, '/vital-signs/my-vitals', 'Failed to load vital signs').catch(() => []),
-        apiGet<{ stages: any[]; events: any[] }>(getAuthHeaders, '/prescriptions/my-audit-trail', 'Failed to load audit trail').catch(() => ({ stages: [], events: [] }))
+        apiGet<any[]>(getAuthHeaders, '/vital-signs/my-vitals', 'Failed to load vital signs').catch(() => [])
       ]);
 
       setAppointments(Array.isArray(appRes) ? appRes : []);
@@ -393,7 +392,6 @@ export default function PatientDashboard() {
       setConsents(Array.isArray(conRes) ? conRes : []);
       setPatientInvoices(Array.isArray(invRes) ? invRes : []);
       setMyVitals(Array.isArray(vitalsRes) ? vitalsRes : []);
-      setAuditTrail(auditRes && Array.isArray(auditRes.stages) ? auditRes : { stages: [], events: [] });
     } catch (e) {
       console.error('Error loading patient dashboard data', e);
       setLoadError(errorMessage(e, 'Unable to load your health record'));
@@ -1313,9 +1311,10 @@ export default function PatientDashboard() {
                 {prescriptions.map(rx => (
                   <div
                     key={rx.id}
-                    className="p-6 rounded-3xl bg-slate-800/80 border border-slate-700/80 shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4"
+                    className="p-6 rounded-3xl bg-slate-800/80 border border-slate-700/80 shadow-lg space-y-4"
                   >
-                    <div className="space-y-2">
+                    <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+                    <div className="space-y-2 flex-1 min-w-0">
                       <div className="flex items-center space-x-2">
                         <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${rx.status === 'ISSUED'
                           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
@@ -1399,214 +1398,15 @@ export default function PatientDashboard() {
                         <span>Verify Signature</span>
                       </button>
                     </div>
+                    </div>
+
+                    {/* This prescription's own Stage 1 → Last clinical & cryptographic trail */}
+                    <PrescriptionAuditTrail stages={rx.auditStages} events={rx.auditHistory} />
                   </div>
                 ))}
               </div>
             )}
 
-            {/* Complete End-to-End Process Audit Trail (Stage 1 to Last) */}
-            <Panel
-              title="Complete Clinical & Prescription Audit Trail (Stage 1 to Last)"
-              icon={ShieldCheck}
-              description="Tamper-evident chronological record from Nurse vitals capture through Doctor prescription and Pharmacist dispensing."
-            >
-              {auditTrail.stages.length === 0 ? (
-                <EmptyState
-                  icon={Clock}
-                  title="No process stages recorded yet"
-                  description="Your end-to-end clinical audit trail will populate automatically as your vitals are captured, shared, prescribed, and dispensed."
-                />
-              ) : (() => {
-                const totalStages = auditTrail.stages.length || 5;
-                const completedCount = auditTrail.stages.filter((s: any) => s.status === 'COMPLETED').length;
-                const inProgressStage = auditTrail.stages.find((s: any) => s.status === 'IN_PROGRESS');
-                const progressPct = Math.round((completedCount / totalStages) * 100);
-                const radius = 44;
-                const circumference = 2 * Math.PI * radius;
-                const strokeDashoffset = circumference - (progressPct / 100) * circumference;
-
-                return (
-                <div className="space-y-6">
-                  {/* Professional Circular Progress Overview */}
-                  <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col md:flex-row items-center gap-6">
-                    {/* Circular Progress Ring */}
-                    <div className="relative w-28 h-28 shrink-0 flex items-center justify-center">
-                      <svg className="w-28 h-28 -rotate-90" viewBox="0 0 104 104" aria-label={`Process progress ${progressPct}%`}>
-                        <defs>
-                          <linearGradient id="auditProgressGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                            <stop offset="0%" stopColor="#10b981" />
-                            <stop offset="100%" stopColor="#06b6d4" />
-                          </linearGradient>
-                        </defs>
-                        <circle
-                          cx="52"
-                          cy="52"
-                          r={radius}
-                          fill="none"
-                          stroke="rgba(51,65,85,0.55)"
-                          strokeWidth="8"
-                        />
-                        <circle
-                          cx="52"
-                          cy="52"
-                          r={radius}
-                          fill="none"
-                          stroke="url(#auditProgressGrad)"
-                          strokeWidth="8"
-                          strokeLinecap="round"
-                          strokeDasharray={circumference}
-                          strokeDashoffset={strokeDashoffset}
-                          className="transition-all duration-700 ease-out"
-                        />
-                      </svg>
-                      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                        <span className="text-xl font-black font-mono text-white leading-none">{progressPct}%</span>
-                        <span className="text-[10px] font-semibold text-slate-400 mt-1">{completedCount}/{totalStages} Stages</span>
-                      </div>
-                    </div>
-
-                    {/* Stage Summary & Connected Circular Stepper */}
-                    <div className="flex-1 w-full space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-bold text-white">
-                            {completedCount === totalStages
-                              ? 'Complete Care & Dispensing Journey Verified'
-                              : inProgressStage
-                                ? `Active Stage ${inProgressStage.stage}: ${inProgressStage.title}`
-                                : 'Clinical Journey Initialized'}
-                          </p>
-                          <p className="text-xs text-slate-400">
-                            {completedCount === totalStages
-                              ? 'All 5 clinical and cryptographic stages have been completed and sealed.'
-                              : inProgressStage
-                                ? inProgressStage.description
-                                : 'Waiting for nursing vitals capture to begin Stage 1.'}
-                          </p>
-                        </div>
-                        <Badge tone={completedCount === totalStages ? 'success' : completedCount > 0 ? 'info' : 'neutral'}>
-                          {completedCount === totalStages ? '100% COMPLETE' : 'IN PROGRESS'}
-                        </Badge>
-                      </div>
-
-                      {/* 5-Node Circular Stepper */}
-                      <div className="flex items-center justify-between gap-1">
-                        {auditTrail.stages.map((st: any, idx: number) => {
-                          const isDone = st.status === 'COMPLETED';
-                          const isActive = st.status === 'IN_PROGRESS';
-                          return (
-                            <React.Fragment key={st.stage}>
-                              <div className="flex flex-col items-center gap-1.5 min-w-0">
-                                <div
-                                  className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold border-2 transition-all ${
-                                    isDone
-                                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 shadow-sm shadow-emerald-500/30'
-                                      : isActive
-                                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 animate-pulse'
-                                        : 'bg-slate-800/80 border-slate-700 text-slate-500'
-                                  }`}
-                                  title={`Stage ${st.stage}: ${st.title}`}
-                                >
-                                  {isDone ? <CheckCircle2 className="w-4 h-4" /> : st.stage}
-                                </div>
-                                <span className={`text-[10px] font-semibold text-center truncate max-w-[80px] ${
-                                  isDone ? 'text-emerald-300' : isActive ? 'text-cyan-300' : 'text-slate-500'
-                                }`}>
-                                  {st.stage === 1 ? 'Vitals' : st.stage === 2 ? 'Key Sent' : st.stage === 3 ? 'Unlocked' : st.stage === 4 ? 'Prescribed' : 'Dispensed'}
-                                </span>
-                              </div>
-                              {idx < auditTrail.stages.length - 1 && (
-                                <div className={`flex-1 h-0.5 rounded-full mb-5 transition-all ${
-                                  isDone ? 'bg-gradient-to-r from-emerald-400 to-cyan-400' : 'bg-slate-800'
-                                }`} />
-                              )}
-                            </React.Fragment>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Stage 1 to Last Detailed Breakdown */}
-                  <div className="space-y-2.5">
-                    {auditTrail.stages.map((st: any) => (
-                      <div
-                        key={st.stage}
-                        className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
-                          st.status === 'COMPLETED'
-                            ? 'bg-emerald-500/10 border-emerald-500/30'
-                            : st.status === 'IN_PROGRESS'
-                              ? 'bg-amber-500/10 border-amber-500/30'
-                              : 'bg-slate-900/60 border-slate-800'
-                        }`}
-                      >
-                        <div className="flex items-start gap-3">
-                          <div
-                            className={`w-8 h-8 rounded-full shrink-0 flex items-center justify-center text-xs font-bold border-2 mt-0.5 ${
-                              st.status === 'COMPLETED'
-                                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
-                                : st.status === 'IN_PROGRESS'
-                                  ? 'bg-amber-500/20 border-amber-400 text-amber-300 animate-pulse'
-                                  : 'bg-slate-800 border-slate-700 text-slate-500'
-                            }`}
-                          >
-                            {st.status === 'COMPLETED' ? <CheckCircle2 className="w-4 h-4" /> : st.stage}
-                          </div>
-                          <div className="space-y-1">
-                            <div className="flex items-center gap-2">
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-slate-800 text-slate-200 border border-slate-700">
-                                STAGE {st.stage}
-                              </span>
-                              <span className="text-sm font-bold text-white">{st.title}</span>
-                            </div>
-                            <p className="text-xs text-slate-300">{st.description}</p>
-                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
-                              {st.actor && <span>Actor: <strong className="text-slate-200">{st.actor}</strong></span>}
-                              {st.timestamp && <span className="font-mono">{new Date(st.timestamp).toLocaleString()}</span>}
-                              {st.details && <span>Note: {st.details}</span>}
-                              {st.auditHash && (
-                                <span className="font-mono text-cyan-400">
-                                  SHA-256: {String(st.auditHash).slice(0, 14)}…
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                        <Badge tone={st.status === 'COMPLETED' ? 'success' : st.status === 'IN_PROGRESS' ? 'warning' : 'neutral'}>
-                          {st.status}
-                        </Badge>
-                      </div>
-                    ))}
-                  </div>
-
-                  {auditTrail.events.length > 0 && (
-                    <div className="pt-3 border-t border-slate-800 space-y-2">
-                      <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
-                        Cryptographic Audit Ledger ({auditTrail.events.length} Chained Events)
-                      </h4>
-                      <div className="grid gap-1.5 max-h-64 overflow-y-auto pr-1">
-                        {auditTrail.events.map((ev: any) => (
-                          <div
-                            key={ev.id}
-                            className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-[11px]"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="font-mono font-bold text-cyan-300 shrink-0">{ev.action}</span>
-                              <span className="text-slate-400 truncate">by {ev.actor} ({ev.actorRole})</span>
-                            </div>
-                            <div className="flex items-center gap-3 shrink-0 font-mono text-slate-400">
-                              <span>{new Date(ev.timestamp).toLocaleString()}</span>
-                              <span className="text-emerald-400">{String(ev.hash).slice(0, 10)}…</span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-                );
-              })()}
-            </Panel>
           </div>
         )}
 

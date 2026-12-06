@@ -71,6 +71,204 @@ function buildCanonicalPayload(prescription: {
   });
 }
 
+/* ------------------------------------------------------------------ *
+ * Per-prescription "Stage 1 → Last" trail for the patient portal.
+ *
+ * Each prescription card in the patient dashboard shows its own trail, so
+ * the stages must be scoped to that prescription's consultation, doctor and
+ * signature instead of reusing the single patient-wide timeline.
+ * ------------------------------------------------------------------ */
+
+type PrescriptionTrailStage = {
+  stage: number;
+  key: string;
+  title: string;
+  description: string;
+  status: 'COMPLETED' | 'IN_PROGRESS' | 'PENDING';
+  actor: string | null;
+  timestamp: Date | null;
+  details: string | null;
+  auditHash: string | null;
+};
+
+async function attachPrescriptionTrails(patientId: string, prescriptions: any[]) {
+  if (prescriptions.length === 0) return prescriptions;
+
+  const consultationIds = Array.from(new Set(prescriptions.map(rx => rx.consultationId as string)));
+  const doctorIds = Array.from(new Set(prescriptions.map(rx => rx.doctorId as string)));
+
+  const [vitals, grants, vitalsReads] = await Promise.all([
+    prisma.vitalSign.findMany({
+      where: { OR: [{ consultationId: { in: consultationIds } }, { patientId }] },
+      include: { capturedBy: { select: { firstName: true, lastName: true, role: true } } },
+      orderBy: { createdAt: 'asc' },
+    }),
+    prisma.accessGrant.findMany({
+      where: { patientId, granteeId: { in: doctorIds } },
+      orderBy: { createdAt: 'asc' },
+    }),
+    prisma.patientAccessEvent.findMany({
+      where: { patientId, action: 'READ_VITALS' },
+      orderBy: { createdAt: 'asc' },
+    }),
+  ]);
+
+  const auditEvents = await prisma.auditEvent.findMany({
+    where: {
+      resource: {
+        in: [
+          ...prescriptions.map(rx => `Prescription:${rx.id}`),
+          ...grants.map(g => `AccessGrant:${g.id}`),
+          ...vitals.map(v => `VitalSign:${v.id}`),
+        ],
+      },
+    },
+    include: { user: { select: { id: true, firstName: true, lastName: true, role: true } } },
+    orderBy: { timestamp: 'asc' },
+  });
+
+  const eventsByResource = new Map<string, typeof auditEvents>();
+  for (const event of auditEvents) {
+    const bucket = eventsByResource.get(event.resource);
+    if (bucket) bucket.push(event);
+    else eventsByResource.set(event.resource, [event]);
+  }
+
+  return prescriptions.map(rx => {
+    const history = eventsByResource.get(`Prescription:${rx.id}`) ?? [];
+    const findEvent = (action: string) => history.find(e => e.action === action) || null;
+
+    const rxVitals =
+      vitals.find(v => v.consultationId === rx.consultationId) ||
+      vitals.find(v => v.patientId === rx.consultation?.patientId) ||
+      null;
+    const grant = grants.filter(g => g.granteeId === rx.doctorId).slice(-1)[0] ?? null;
+    const doctorVitalsRead = vitalsReads.filter(e => e.viewerId === rx.doctorId).slice(-1)[0] ?? null;
+    const issueEvent = findEvent('ISSUE_PRESCRIPTION');
+    const dispenseEvent = findEvent('DISPENSE_PRESCRIPTION');
+    const revokeEvent = findEvent('REVOKE_PRESCRIPTION');
+    const grantRedeemedEvent = grant
+      ? (eventsByResource.get(`AccessGrant:${grant.id}`) ?? []).find(e => e.action === 'ACCESS_GRANT_REDEEMED')
+      : null;
+    const grantEvent = grant ? (eventsByResource.get(`AccessGrant:${grant.id}`) ?? [])[0] : null;
+    const vitalEvent = rxVitals ? (eventsByResource.get(`VitalSign:${rxVitals.id}`) ?? [])[0] : null;
+
+    const doctorName = rx.doctor ? `Dr. ${rx.doctor.firstName} ${rx.doctor.lastName}` : 'Prescribing physician';
+    const isDispensed = rx.status === PrescriptionStatus.DISPENSED;
+    const isRevoked = rx.status === PrescriptionStatus.REVOKED;
+
+    const stages: PrescriptionTrailStage[] = [
+      {
+        stage: 1,
+        key: 'VITALS_CAPTURED_AND_SENT',
+        title: 'Nurse Captured & Sent Vitals',
+        description: 'Vital signs captured, AES-256-GCM encrypted, and dispatched to your portal.',
+        status: rxVitals ? 'COMPLETED' : 'PENDING',
+        actor: rxVitals?.capturedBy
+          ? `${rxVitals.capturedBy.firstName} ${rxVitals.capturedBy.lastName} (${rxVitals.capturedBy.role})`
+          : null,
+        timestamp: rxVitals?.sentToPatientAt || rxVitals?.createdAt || null,
+        details: null,
+        auditHash: vitalEvent?.hash ?? null,
+      },
+      {
+        stage: 2,
+        key: 'DOCTOR_KEY_ISSUED',
+        title: 'Preferred Doctor Chosen & Key Issued',
+        description: 'You selected this doctor and generated a one-time access key for the consultation.',
+        status: grant ? 'COMPLETED' : 'PENDING',
+        actor: grant ? doctorName : null,
+        timestamp: grant?.createdAt ?? null,
+        details: grant?.purpose ?? null,
+        auditHash: grantEvent?.hash ?? null,
+      },
+      {
+        stage: 3,
+        key: 'DOCTOR_REDEEMED_AND_REVIEWED',
+        title: 'Doctor Redeemed Key & Reviewed Vitals',
+        description: 'The prescribing doctor unlocked your vitals before issuing this prescription.',
+        status: grant?.redeemedAt || doctorVitalsRead ? 'COMPLETED' : 'PENDING',
+        actor: doctorName,
+        timestamp: doctorVitalsRead?.createdAt || grant?.redeemedAt || null,
+        details: null,
+        auditHash: grantRedeemedEvent?.hash ?? null,
+      },
+      {
+        stage: 4,
+        key: 'PRESCRIPTION_ISSUED',
+        title: 'Prescription Issued',
+        description: 'The clinician issued this e-prescription with its medication lines.',
+        status: 'COMPLETED',
+        actor: doctorName,
+        timestamp: rx.createdAt,
+        details: rx.items?.length ? `${rx.items.length} medication line(s)` : null,
+        auditHash: issueEvent?.hash ?? null,
+      },
+      {
+        stage: 5,
+        key: 'PRESCRIPTION_SIGNED',
+        title: 'Ed25519 Signed & Anchored to Audit Chain',
+        description: 'The canonical RFC 8785 payload was signed with the doctor’s Ed25519 key and anchored to the ledger.',
+        status: rx.signature ? 'COMPLETED' : 'PENDING',
+        actor: rx.signature ? doctorName : null,
+        timestamp: rx.signature?.createdAt ?? null,
+        details: rx.signature?.algorithm ?? null,
+        auditHash: rx.signature?.canonicalHash ?? issueEvent?.hash ?? null,
+      },
+      {
+        stage: 6,
+        key: 'PHARMACIST_DISPENSED',
+        title: 'Pharmacist Verified & Dispensed',
+        description: 'A licensed pharmacist verified the signature and dispensed this medication.',
+        status: isDispensed ? 'COMPLETED' : 'PENDING',
+        actor: dispenseEvent?.user
+          ? `${dispenseEvent.user.firstName} ${dispenseEvent.user.lastName} (${dispenseEvent.user.role})`
+          : isDispensed
+            ? rx.statusReason || 'Clinical Pharmacist'
+            : null,
+        timestamp: dispenseEvent?.timestamp || (isDispensed ? rx.updatedAt : null),
+        details: isDispensed ? rx.statusReason : isRevoked ? 'Prescription was revoked before dispensing.' : null,
+        auditHash: dispenseEvent?.hash ?? null,
+      },
+    ];
+
+    if (isRevoked) {
+      stages.push({
+        stage: 7,
+        key: 'PRESCRIPTION_REVOKED',
+        title: 'Prescription Revoked',
+        description: 'The prescribing doctor revoked this prescription; it is no longer dispensable.',
+        status: 'COMPLETED',
+        actor: revokeEvent?.user
+          ? `${revokeEvent.user.firstName} ${revokeEvent.user.lastName} (${revokeEvent.user.role})`
+          : doctorName,
+        timestamp: revokeEvent?.timestamp ?? rx.updatedAt,
+        details: rx.statusReason ?? null,
+        auditHash: revokeEvent?.hash ?? null,
+      });
+    }
+
+    // The first outstanding stage is the one currently in progress.
+    const firstIncomplete = stages.find(st => st.status === 'PENDING');
+    if (firstIncomplete) firstIncomplete.status = 'IN_PROGRESS';
+
+    return {
+      ...rx,
+      auditStages: stages,
+      auditHistory: history.map(e => ({
+        id: e.id,
+        action: e.action,
+        resource: e.resource,
+        timestamp: e.timestamp,
+        hash: e.hash,
+        previousHash: e.prevHash,
+        actor: e.user ? `${e.user.firstName} ${e.user.lastName}` : 'System',
+        actorRole: e.user?.role || 'SYSTEM',
+      })),
+    };
+  });
+}
+
 // ==========================================
 // 1. VERIFY ENDPOINT (Public / Patient / Pharmacist)
 // ==========================================
@@ -212,6 +410,12 @@ router.get('/', async (req: Request, res: Response) => {
       },
       orderBy: { createdAt: 'desc' }
     });
+
+    // Patients see each prescription with its own Stage 1 → Last trail so the
+    // dashboard can render the timeline inside the matching prescription card.
+    if (user.role === Role.PATIENT) {
+      return res.json(await attachPrescriptionTrails(user.id, prescriptions));
+    }
 
     res.json(prescriptions);
   } catch (err: any) {
