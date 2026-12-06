@@ -1,9 +1,15 @@
-import React, { Suspense, lazy, useState, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useCallback, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useParams, useNavigate, useLocation } from 'react-router-dom';
 import Navbar from './components/Navbar';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import HospitalClinicalSplash from './components/HospitalClinicalSplash';
+import LoginSuccessOverlay, {
+  LOGIN_SUCCESS_EVENT,
+  clearLoginSuccess,
+  readLoginSuccess,
+  type LoginSuccessPayload,
+} from './components/LoginSuccessOverlay';
 import Home from './pages/Home';
 
 /*
@@ -113,11 +119,42 @@ function App() {
 
   const handleSplashDone = useCallback(() => setShowSplash(false), []);
 
+  /*
+   * Login success sequence. The sign-in flow announces itself (an in-page event
+   * for the normal redirect, a sessionStorage record for the onboarding path,
+   * which reloads the page), and the overlay renders above the routes so the
+   * station the user just unlocked is revealed underneath it.
+   */
+  const [loginSuccess, setLoginSuccess] = useState<LoginSuccessPayload | null>(() => readLoginSuccess());
+
+  useEffect(() => {
+    const onLoginSuccess = (event: Event) => {
+      const detail = (event as CustomEvent<LoginSuccessPayload>).detail;
+      setLoginSuccess({ name: detail?.name ?? 'Clinician', role: detail?.role ?? '' });
+    };
+    window.addEventListener(LOGIN_SUCCESS_EVENT, onLoginSuccess);
+    return () => window.removeEventListener(LOGIN_SUCCESS_EVENT, onLoginSuccess);
+  }, []);
+
+  const handleLoginSuccessDone = useCallback(() => {
+    clearLoginSuccess();
+    setLoginSuccess(null);
+  }, []);
+
   return (
     <BrowserRouter>
       <AuthProvider>
         {/* Hospital clinical telemetry opening animation — renders on top, smoothly fades out */}
         {showSplash && <HospitalClinicalSplash onDone={handleSplashDone} />}
+
+        {/* Login success V5 — plays over the station the user just unlocked */}
+        {loginSuccess && !showSplash && (
+          <LoginSuccessOverlay
+            name={loginSuccess.name}
+            role={loginSuccess.role}
+            onDone={handleLoginSuccessDone}
+          />
+        )}
 
         <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col">
           <GlobalNavbar />

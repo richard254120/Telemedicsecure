@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { announceLoginSuccess } from '../components/LoginSuccessOverlay';
 import { API_BASE, BACKEND_URL } from '../config';
 import {
   ShieldCheck,
@@ -318,6 +319,13 @@ export default function Login() {
       }
       // ── End role-portal enforcement ──────────────────────────────────────────
 
+      // Announce the completed sign-in so the station opens under the success
+      // sequence (the overlay is rendered by App, above the routes).
+      announceLoginSuccess({
+        name: [parsed?.firstName, parsed?.lastName].filter(Boolean).join(' ') || 'Clinician',
+        role: actualRole || parsed?.role || '',
+      });
+
       // Navigate to the user's authorised role dashboard
       const rolePath = parsed?.role ? `/${parsed.role.toLowerCase()}` : '/dashboard';
       navigate(rolePath);
@@ -361,6 +369,12 @@ export default function Login() {
         if (data.accessToken && data.user) {
           localStorage.setItem('telemed_token', data.accessToken);
           localStorage.setItem('telemed_user', JSON.stringify(data.user));
+          // The onboarding redirect reloads the page, so the announcement is
+          // also written to sessionStorage for the app to pick up on load.
+          announceLoginSuccess({
+            name: [data.user.firstName, data.user.lastName].filter(Boolean).join(' ') || 'Clinician',
+            role: data.user.role,
+          });
           setTimeout(() => {
             window.location.href = `/${data.user.role.toLowerCase()}`;
           }, 1000);

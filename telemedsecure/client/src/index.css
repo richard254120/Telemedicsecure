@@ -360,3 +360,68 @@ html.light *[class*="bg-clip-text"][class*="text-transparent"] {
     width: 100%;
   }
 }
+
+/* ─── Login success animation V5 ─────────────────────────────────────────────
+ * The station the user just unlocked is revealed under this overlay for ~2.6s:
+ * a drawn check inside counter-rotating assurance rings, the four authorisation
+ * steps ticking in, and a progress rail. Timing lives here so the sequence can
+ * be retimed without touching React. */
+@keyframes login-v5-ring {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+@keyframes login-v5-ring-reverse {
+  from { transform: rotate(360deg); }
+  to   { transform: rotate(0deg); }
+}
+@keyframes login-v5-pulse {
+  0%   { transform: scale(0.72); opacity: 0.7; }
+  100% { transform: scale(1.55); opacity: 0; }
+}
+@keyframes login-v5-pop {
+  0%   { transform: scale(0.72); opacity: 0; }
+  60%  { transform: scale(1.05); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes login-v5-check {
+  from { stroke-dashoffset: 31; }
+  to   { stroke-dashoffset: 0; }
+}
+@keyframes login-v5-step {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes login-v5-progress {
+  from { width: 0%; }
+  to   { width: 100%; }
+}
+@keyframes login-v5-sweep {
+  0%   { transform: translateY(-30%); opacity: 0; }
+  25%  { opacity: 0.55; }
+  100% { transform: translateY(130%); opacity: 0; }
+}
+
+.login-v5-ring        { animation: login-v5-ring 9s linear infinite; }
+.login-v5-ring-slow   { animation: login-v5-ring-reverse 14s linear infinite; }
+.login-v5-pulse       { animation: login-v5-pulse 1.9s ease-out infinite; }
+.login-v5-pop         { animation: login-v5-pop 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.login-v5-check       { stroke-dasharray: 31; animation: login-v5-check 0.65s 0.22s ease-out both; }
+.login-v5-step        { animation: login-v5-step 0.4s ease-out both; }
+.login-v5-progress    { animation: login-v5-progress 2.5s 0.15s cubic-bezier(0.4, 0, 0.2, 1) both; }
+.login-v5-sweep       { animation: login-v5-sweep 2.4s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .login-v5-ring,
+  .login-v5-ring-slow,
+  .login-v5-pulse,
+  .login-v5-pop,
+  .login-v5-sweep {
+    animation: none;
+  }
+  .login-v5-check,
+  .login-v5-step,
+  .login-v5-progress {
+    animation-duration: 0.01ms;
+    animation-delay: 0ms;
+  }
+}
