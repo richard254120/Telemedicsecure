@@ -39,6 +39,7 @@ import PharmacyWorkbench from '../../components/stations/PharmacyWorkbench';
 import TriageWorkbench from '../../components/stations/TriageWorkbench';
 import CareCoordinatorWorkbench from '../../components/stations/CareCoordinatorWorkbench';
 import Shell from '../../dashboard-shell/Shell';
+import StationHeader, { type StationAccent } from '../../dashboard-shell/StationHeader';
 import { accentForRole, brandSubtitleForRole, buildNav } from '../../dashboard-shell/navConfig';
 import { Button } from '../../dashboard-shell/ui';
 import { get as apiGet, errorMessage } from '../../dashboard-shell/transport';
@@ -126,7 +127,7 @@ export default function StaffStationDashboard({ stationRole }: StaffStationDashb
         return {
           title: 'Pharmacy Dispensing & Drug Safety Station',
           dept: 'Department of Clinical Pharmacy & Therapeutics',
-          color: 'from-cyan-600 to-blue-600',
+          accent: 'cyan',
           icon: Pill,
           kpis: [
             { label: 'Pending Dispensation', val: prescriptions.filter(p => p.status === 'ISSUED').length, sub: 'Verified by Physician' },
@@ -139,7 +140,7 @@ export default function StaffStationDashboard({ stationRole }: StaffStationDashb
         return {
           title: 'Laboratory Diagnostic & Pathology Station',
           dept: 'Division of Laboratory Medicine & Specimen Analysis',
-          color: 'from-emerald-600 to-teal-600',
+          accent: 'emerald',
           icon: FlaskConical,
           kpis: [
             { label: 'Lab Orders In-Queue', val: 8, sub: 'Diagnostic Panels' },
@@ -152,7 +153,7 @@ export default function StaffStationDashboard({ stationRole }: StaffStationDashb
         return {
           title: 'Diagnostic Radiology & Tele-Imaging Station',
           dept: 'Department of Medical Imaging & Nuclear Medicine',
-          color: 'from-purple-600 to-indigo-600',
+          accent: 'purple',
           icon: Scan,
           kpis: [
             { label: 'Scans Awaiting Read', val: 6, sub: 'PACS / DICOM' },
@@ -165,7 +166,7 @@ export default function StaffStationDashboard({ stationRole }: StaffStationDashb
         return {
           title: 'Patient Accounts & Insurance Claims Station',
           dept: 'Department of Patient Financial Services & Revenue Cycle',
-          color: 'from-amber-600 to-orange-600',
+          accent: 'amber',
           icon: CreditCard,
           kpis: [
             { label: 'Claims Pending Review', val: 12, sub: 'ICD-10 / CPT Encounters' },
@@ -178,7 +179,7 @@ export default function StaffStationDashboard({ stationRole }: StaffStationDashb
         return {
           title: 'Emergency Intake & Acuity Triage Station',
           dept: 'Division of Emergency Medicine & Virtual Triage',
-          color: 'from-rose-600 to-red-600',
+          accent: 'rose',
           icon: HeartPulse,
           kpis: [
             { label: 'Virtual Waiting Room', val: consultations.filter(c => c.status === 'SCHEDULED').length, sub: 'Patients in Queue' },
@@ -191,7 +192,7 @@ export default function StaffStationDashboard({ stationRole }: StaffStationDashb
         return {
           title: 'Chronic Care & Case Management Station',
           dept: 'Department of Population Health & Integrated Care',
-          color: 'from-teal-600 to-cyan-600',
+          accent: 'teal',
           icon: Users,
           kpis: [
             { label: 'Active Care Plans', val: 24, sub: 'Hypertension & Diabetes' },
@@ -205,7 +206,7 @@ export default function StaffStationDashboard({ stationRole }: StaffStationDashb
         return {
           title: 'Patient Access & Front-Desk Scheduling Station',
           dept: 'Department of Patient Access & Clinical Scheduling',
-          color: 'from-blue-600 to-cyan-600',
+          accent: 'blue',
           icon: Calendar,
           kpis: [
             { label: 'Appointments Today', val: consultations.length || 10, sub: 'Virtual & In-Person' },
@@ -287,18 +288,18 @@ export default function StaffStationDashboard({ stationRole }: StaffStationDashb
         onSignOut={signOut}
       >
         {/* Station identity */}
-        <div className="flex items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 px-5 py-4">
-          <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-tr ${station.color} text-white shadow-xl`}>
-            <IconComponent className="h-6 w-6" />
-          </div>
-          <div className="min-w-0">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-400 font-mono">{station.dept}</span>
-            <h2 className="text-lg font-black text-white tracking-tight">{station.title}</h2>
-            <p className="text-xs text-slate-400">
-              Active Clinician: <span className="font-semibold text-white">{user?.firstName} {user?.lastName}</span> ({stationRole}) • Verified License: <span className="font-mono text-cyan-300">{user?.medicalLicenseNo || 'HOSP-STATION-ACTIVE'}</span>
-            </p>
-          </div>
-        </div>
+        <StationHeader
+          eyebrow={station.dept}
+          title={station.title}
+          subtitle={
+            <>
+              {user?.firstName} {user?.lastName} · {stationRole} · verified licence{' '}
+              <span className="font-mono text-slate-300">{user?.medicalLicenseNo || 'HOSP-STATION-ACTIVE'}</span>
+            </>
+          }
+          icon={IconComponent}
+          accent={station.accent as StationAccent}
+        />
 
         {/* Action Messages */}
         {actionSuccess && (

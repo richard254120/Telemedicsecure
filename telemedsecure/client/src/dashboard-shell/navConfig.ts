@@ -171,7 +171,9 @@ function sharedGroups(role: UserRole): NavGroup[] {
   const clinicalTabs = [
     WORKLISTS.prescriptions,
     ...(canIssueRx ? [WORKLISTS.issueRx] : []),
-    ...(canCalendar ? [WORKLISTS.calendar] : []),
+    // Doctors own the schedule in their station (Consultations tab), which is
+    // the same shared view as /calendar — one entry point, one implementation.
+    ...(canCalendar ? [{ ...WORKLISTS.calendar, to: role === 'DOCTOR' ? '/doctor?tab=schedule' : '/calendar' }] : []),
   ];
 
   return [

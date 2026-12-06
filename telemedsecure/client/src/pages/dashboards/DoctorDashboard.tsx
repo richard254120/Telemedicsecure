@@ -58,11 +58,13 @@ import { TwoFactorSetupModal } from '../../components/TwoFactorSetupModal';
 import { ClinicalChatDrawer } from '../../components/ClinicalChatDrawer';
 import Shell from '../../dashboard-shell/Shell';
 import { accentForRole, brandSubtitleForRole, buildStationNav } from '../../dashboard-shell/navConfig';
+import StationHeader from '../../dashboard-shell/StationHeader';
 import { Button, Panel, Badge, Field, EmptyState, INPUT_CLASS } from '../../dashboard-shell/ui';
 import { handoffTone, handoffBadge } from '../../dashboard-shell/handoff';
 import { get as apiGet, post as apiPost, patch as apiPatch, errorMessage } from '../../dashboard-shell/transport';
 import type { CountChip, NavGroup, NavTab } from '../../dashboard-shell/types';
 import NotificationBell from '../../dashboard-shell/NotificationBell';
+import AppointmentSchedule from '../../components/AppointmentSchedule';
 
 export interface PatientSummary {
   id: string;
@@ -129,8 +131,6 @@ export default function DoctorDashboard() {
   const [recordKeyError, setRecordKeyError] = useState<string | null>(null);
 
   // ── Consultation Schedule Filtering ─────────────────────────────────────────
-  const [scheduleFilter, setScheduleFilter] = useState<'ALL' | 'AWAITING' | 'COMPLETED' | 'RESCHEDULED' | 'CANCELLED'>('ALL');
-  const [scheduleSearch, setScheduleSearch] = useState<string>('');
 
   // ── Real-Time Socket Status ─────────────────────────────────────────────────
   const [isSocketLive, setIsSocketLive] = useState<boolean>(false);
@@ -771,40 +771,6 @@ export default function DoctorDashboard() {
   const patientPrescriptions = prescriptions.filter(rx => rx.consultation?.patientId === activePatient?.id || rx.patientId === activePatient?.id);
   const patientFlags = clinicalFlags.filter(f => f.consultation?.patientId === activePatient?.id);
 
-  // ── Consultation Schedule Filtering & Counts ────────────────────────────────
-  const scheduleCounts = useMemo(() => {
-    const awaiting = consultations.filter(c => ['PENDING', 'CONFIRMED', 'SCHEDULED', 'IN_PROGRESS'].includes(c.status) && !c.rescheduledFrom).length;
-    const completed = consultations.filter(c => c.status === 'COMPLETED').length;
-    const rescheduled = consultations.filter(c => Boolean(c.rescheduledFrom || c.rescheduledAt || c.status === 'RESCHEDULED')).length;
-    const cancelled = consultations.filter(c => ['CANCELLED', 'DECLINED'].includes(c.status)).length;
-    return { all: consultations.length, awaiting, completed, rescheduled, cancelled };
-  }, [consultations]);
-
-  const filteredConsultations = useMemo(() => {
-    return consultations.filter(c => {
-      // 1. Status Filter
-      if (scheduleFilter === 'AWAITING') {
-        if (!['PENDING', 'CONFIRMED', 'SCHEDULED', 'IN_PROGRESS'].includes(c.status) || c.rescheduledFrom) return false;
-      } else if (scheduleFilter === 'COMPLETED') {
-        if (c.status !== 'COMPLETED') return false;
-      } else if (scheduleFilter === 'RESCHEDULED') {
-        if (!c.rescheduledFrom && !c.rescheduledAt && c.status !== 'RESCHEDULED') return false;
-      } else if (scheduleFilter === 'CANCELLED') {
-        if (!['CANCELLED', 'DECLINED'].includes(c.status)) return false;
-      }
-
-      // 2. Search Query
-      if (scheduleSearch.trim()) {
-        const q = scheduleSearch.toLowerCase();
-        const pName = c.patient ? `${c.patient.firstName} ${c.patient.lastName}`.toLowerCase() : '';
-        const email = c.patient?.email?.toLowerCase() || '';
-        const id = c.id?.toLowerCase() || '';
-        return pName.includes(q) || email.includes(q) || id.includes(q);
-      }
-      return true;
-    });
-  }, [consultations, scheduleFilter, scheduleSearch]);
-
   // 1. Handle Schedule Consultation
   const handleScheduleConsultation = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1371,15 +1337,21 @@ export default function DoctorDashboard() {
         {/* ============================================================== */}
         {activeTab === 'overview' && (
           <div className="space-y-6 animate-fadeIn">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <LayoutDashboard className="w-6 h-6 text-cyan-400" />
-                <div>
-                  <h2 className="text-lg font-bold text-white">Good {new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 18 ? 'afternoon' : 'evening'}, Dr. {user?.lastName}</h2>
-                  <p className="text-xs text-slate-400">Your clinical day at a glance — {todayVisits.length} visit{todayVisits.length === 1 ? '' : 's'} today, {pendingRequests.length} awaiting your decision.</p>
-                </div>
-              </div>
-            </div>
+            <StationHeader
+              eyebrow="Physician Station · Command center"
+              title={`Good ${new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 18 ? 'afternoon' : 'evening'}, Dr. ${user?.lastName ?? ''}`}
+              subtitle={`Your clinical day at a glance — ${todayVisits.length} visit${todayVisits.length === 1 ? '' : 's'} today, ${pendingRequests.length} awaiting your decision.`}
+              icon={LayoutDashboard}
+              accent="blue"
+              meta={
+                <span className="flex flex-col text-right leading-tight">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-slate-500">
+                    {new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}
+                  </span>
+                  <span className="font-semibold text-slate-300">{patients.length} patients on your panel</span>
+                </span>
+              }
+            />
 
             {/* KPI cards */}
             <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
@@ -1850,213 +1822,96 @@ export default function DoctorDashboard() {
         {/* ============================================================== */}
         {/* TAB 2: CONSULTATION SCHEDULE                                   */}
         {/* ============================================================== */}
+        {/* ============================================================== */}
+        {/* TAB: CONSULTATIONS — the single scheduling view, shared with    */}
+        {/* the /calendar page so there is one layout to maintain           */}
+        {/* ============================================================== */}
         {activeTab === 'schedule' && (
           <div className="space-y-4 animate-fadeIn">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-bold text-white flex items-center space-x-2">
-                  <Calendar className="w-5 h-5 text-blue-400" />
-                  <span>Scheduled Telemedicine Encounters</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-blue-500/10 text-blue-400 border border-blue-500/30">
-                    LIVE SYNC
-                  </span>
-                </h2>
-                <p className="text-xs text-slate-400">Filter awaiting calls, completed clinical sessions, and rescheduled appointments in real-time.</p>
-              </div>
-              <button
-                onClick={() => setShowScheduleModal(true)}
-                className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs transition flex items-center space-x-2 shadow-lg shadow-blue-600/30 self-start sm:self-auto"
-              >
-                <PlusCircle className="w-4 h-4" />
-                <span>Schedule New Visit</span>
-              </button>
+            <div>
+              <h2 className="flex items-center space-x-2 text-lg font-bold text-white">
+                <Calendar className="w-5 h-5 text-blue-400" />
+                <span>Consultations &amp; Schedule</span>
+              </h2>
+              <p className="text-xs text-slate-400">
+                Month view of every booked encounter — pick a day to accept, reschedule or launch a visit.
+              </p>
             </div>
 
-            {/* Filter Pills Bar & Search */}
-            <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between bg-slate-900/80 p-3 rounded-2xl border border-slate-800">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  onClick={() => setScheduleFilter('ALL')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center space-x-1.5 ${
-                    scheduleFilter === 'ALL'
-                      ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20'
-                      : 'bg-slate-800/80 text-slate-400 hover:text-white hover:bg-slate-700'
-                  }`}
-                >
-                  <span>All Encounters</span>
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-black/30">{scheduleCounts.all}</span>
-                </button>
-                <button
-                  onClick={() => setScheduleFilter('AWAITING')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center space-x-1.5 ${
-                    scheduleFilter === 'AWAITING'
-                      ? 'bg-amber-500 text-slate-950 font-black shadow-md shadow-amber-500/20'
-                      : 'bg-slate-800/80 text-amber-300 hover:text-white hover:bg-slate-700'
-                  }`}
-                >
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>Awaiting Calls</span>
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-black/30">{scheduleCounts.awaiting}</span>
-                </button>
-                <button
-                  onClick={() => setScheduleFilter('COMPLETED')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center space-x-1.5 ${
-                    scheduleFilter === 'COMPLETED'
-                      ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
-                      : 'bg-slate-800/80 text-emerald-400 hover:text-white hover:bg-slate-700'
-                  }`}
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Completed</span>
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-black/30">{scheduleCounts.completed}</span>
-                </button>
-                <button
-                  onClick={() => setScheduleFilter('RESCHEDULED')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center space-x-1.5 ${
-                    scheduleFilter === 'RESCHEDULED'
-                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
-                      : 'bg-slate-800/80 text-indigo-400 hover:text-white hover:bg-slate-700'
-                  }`}
-                >
-                  <CalendarClock className="w-3.5 h-3.5" />
-                  <span>Rescheduled</span>
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-black/30">{scheduleCounts.rescheduled}</span>
-                </button>
-                <button
-                  onClick={() => setScheduleFilter('CANCELLED')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center space-x-1.5 ${
-                    scheduleFilter === 'CANCELLED'
-                      ? 'bg-rose-600 text-white shadow-md shadow-rose-600/20'
-                      : 'bg-slate-800/80 text-rose-400 hover:text-white hover:bg-slate-700'
-                  }`}
-                >
-                  <XCircle className="w-3.5 h-3.5" />
-                  <span>Cancelled</span>
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-black/30">{scheduleCounts.cancelled}</span>
-                </button>
-              </div>
-
-              <div className="relative min-w-[220px]">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={scheduleSearch}
-                  onChange={e => setScheduleSearch(e.target.value)}
-                  placeholder="Search patient, status or ID..."
-                  className="w-full pl-9 pr-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
-                />
-              </div>
-            </div>
-
-            <div className="grid gap-3">
-              {filteredConsultations.length === 0 ? (
-                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-10 text-center text-slate-400 space-y-3">
-                  <Calendar className="w-10 h-10 mx-auto text-slate-600" />
-                  <p className="text-sm font-semibold">No consultations match the selected filter (&quot;{scheduleFilter}&quot;).</p>
-                  <p className="text-xs text-slate-500">Adjust the filter criteria above or schedule a new patient session.</p>
-                </div>
-              ) : (
-                filteredConsultations.map((c: any) => {
-                  const badge = handoffBadge(c.status);
-                  const toneClass =
-                    badge.tone === 'success' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                    : badge.tone === 'danger' ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                    : badge.tone === 'warning' ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-                    : 'bg-blue-500/10 text-blue-400 border-blue-500/30';
-                  const isPending = c.status === 'PENDING';
-                  const isActive = ['PENDING', 'CONFIRMED', 'SCHEDULED'].includes(c.status);
-                  const joinable = ['CONFIRMED', 'SCHEDULED', 'IN_PROGRESS'].includes(c.status);
-                  const isRescheduled = c.status === 'RESCHEDULED' || Boolean((c as any).rescheduledFromId || (c as any).isRescheduled);
-                  return (
-                  <div
-                    key={c.id}
-                    className="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 hover:border-slate-700 transition flex flex-col md:flex-row md:items-center justify-between gap-4"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center space-x-2">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${toneClass}`}>
-                          {badge.label}
-                        </span>
-                        {isRescheduled && (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 flex items-center space-x-1">
-                            <CalendarClock className="w-3 h-3" />
-                            <span>Rescheduled Visit</span>
-                          </span>
-                        )}
-                        <span className="text-xs text-slate-400 font-mono">
-                          {new Date(c.scheduledAt).toLocaleString()}
-                        </span>
-                      </div>
-                      <h4 className="text-base font-bold text-white">
-                        Patient: {c.patient ? `${c.patient.firstName} ${c.patient.lastName}` : (c.patientId || 'Unassigned')}
-                      </h4>
-                      <p className="text-xs text-slate-400">Email: {c.patient?.email || 'N/A'}</p>
-                      {isPending && <p className="text-[11px] text-amber-300">Awaiting your decision.</p>}
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-end gap-2">
-                      {isPending && (
-                        <>
-                          <button
-                            onClick={() => handleAcceptBooking(c)}
-                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition flex items-center space-x-1.5"
-                          >
-                            <CheckCircle2 className="w-4 h-4" />
-                            <span>Accept</span>
-                          </button>
-                          <button
-                            onClick={() => openBookingAction('decline', c)}
-                            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-rose-600/80 text-slate-200 hover:text-white font-semibold text-xs transition flex items-center space-x-1.5"
-                          >
-                            <XCircle className="w-4 h-4" />
-                            <span>Decline</span>
-                          </button>
-                        </>
-                      )}
-                      {isActive && (
+            <AppointmentSchedule
+              appointments={consultations}
+              loading={loading}
+              onNew={() => setShowScheduleModal(true)}
+              newLabel="Schedule new visit"
+              emptyHint="No consultations booked on this day."
+              nameOf={(c) => ({
+                primary: c.patient ? `${c.patient.firstName} ${c.patient.lastName}` : 'Unassigned patient',
+                secondary: c.patient?.email,
+              })}
+              renderActions={(c) => {
+                const isPending = c.status === 'PENDING';
+                const isActive = ['PENDING', 'CONFIRMED', 'SCHEDULED'].includes(c.status);
+                const joinable = ['CONFIRMED', 'SCHEDULED', 'IN_PROGRESS'].includes(c.status);
+                return (
+                  <>
+                    {isPending && (
+                      <>
                         <button
-                          onClick={() => openBookingAction('reschedule', c)}
-                          className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs transition flex items-center space-x-1.5"
+                          onClick={() => handleAcceptBooking(c)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition flex items-center space-x-1"
                         >
-                          <CalendarClock className="w-4 h-4" />
-                          <span>Reschedule</span>
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Accept</span>
                         </button>
-                      )}
-                      {isActive && !isPending && (
                         <button
-                          onClick={() => openBookingAction('cancel', c)}
-                          className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-rose-600/80 text-slate-200 hover:text-white font-semibold text-xs transition"
+                          onClick={() => openBookingAction('decline', c)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-600/80 text-slate-200 hover:text-white font-semibold text-[11px] transition flex items-center space-x-1"
                         >
-                          Cancel
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Decline</span>
                         </button>
-                      )}
-                      {joinable && (
-                        <>
-                          <button
-                            onClick={() => navigate(`/call/${c.id}`)}
-                            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs transition flex items-center space-x-1.5 shadow-md shadow-blue-600/20"
-                          >
-                            <Video className="w-4 h-4" />
-                            <span>Launch E2EE Call</span>
-                          </button>
-                          <button
-                            onClick={() => navigate(`/waiting-room/${c.id}`)}
-                            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs transition"
-                          >
-                            Waiting Room
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  );
-                })
-              )}
-            </div>
+                      </>
+                    )}
+                    {isActive && (
+                      <button
+                        onClick={() => openBookingAction('reschedule', c)}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-[11px] transition flex items-center space-x-1"
+                      >
+                        <CalendarClock className="w-3.5 h-3.5" />
+                        <span>Reschedule</span>
+                      </button>
+                    )}
+                    {isActive && !isPending && (
+                      <button
+                        onClick={() => openBookingAction('cancel', c)}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-600/80 text-slate-200 hover:text-white font-semibold text-[11px] transition"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    {joinable && (
+                      <>
+                        <button
+                          onClick={() => navigate(`/call/${c.id}`)}
+                          className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-[11px] transition flex items-center space-x-1"
+                        >
+                          <Video className="w-3.5 h-3.5" />
+                          <span>Launch call</span>
+                        </button>
+                        <button
+                          onClick={() => navigate(`/waiting-room/${c.id}`)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-[11px] transition"
+                        >
+                          Waiting room
+                        </button>
+                      </>
+                    )}
+                  </>
+                );
+              }}
+            />
           </div>
         )}
-
-        {/* ============================================================== */}
         {/* TAB 3: e-PRESCRIBING (DEA EPCS CERTIFIED)                       */}
         {/* ============================================================== */}
         {activeTab === 'eprescribe' && (

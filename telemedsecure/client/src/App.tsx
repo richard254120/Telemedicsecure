@@ -18,6 +18,9 @@ const DASHBOARD_ROUTES = new Set([
   'patient', 'doctor', 'nurse', 'admin', 'pharmacist', 'lab_technician',
   'radiologist', 'billing_officer', 'billing', 'triage_officer',
   'care_coordinator', 'receptionist',
+  // /calendar now mounts inside the station shell, so the marketing Navbar
+  // must stay suppressed there too.
+  'calendar',
 ]);
 
 function GlobalNavbar() {

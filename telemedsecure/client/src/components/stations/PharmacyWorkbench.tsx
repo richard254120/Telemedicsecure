@@ -277,16 +277,27 @@ export default function PharmacyWorkbench() {
 
   // ── Derived / filtered data ────────────────────────────────────────────────
 
-  const filteredPrescriptions = prescriptions.filter(rx => {
-    const q = searchTerm.toLowerCase();
-    const matchSearch =
-      !q ||
-      rx.id.toLowerCase().includes(q) ||
-      `${rx.consultation?.patient?.firstName} ${rx.consultation?.patient?.lastName}`.toLowerCase().includes(q) ||
-      rx.items.some(i => i.medication.toLowerCase().includes(q));
-    const matchStatus = statusFilter === 'ALL' || rx.status === statusFilter;
-    return matchSearch && matchStatus;
-  });
+  // Actionable work first: undispensed orders, then recently dispensed, then
+  // revoked — and newest first inside each group, so the queue reads as a to-do
+  // list rather than an unsorted history.
+  const statusRank = (status: PrescriptionStatus) =>
+    status === 'ISSUED' ? 0 : status === 'DISPENSED' ? 1 : 2;
+
+  const filteredPrescriptions = prescriptions
+    .filter(rx => {
+      const q = searchTerm.toLowerCase();
+      const matchSearch =
+        !q ||
+        rx.id.toLowerCase().includes(q) ||
+        `${rx.consultation?.patient?.firstName} ${rx.consultation?.patient?.lastName}`.toLowerCase().includes(q) ||
+        rx.items.some(i => i.medication.toLowerCase().includes(q));
+      const matchStatus = statusFilter === 'ALL' || rx.status === statusFilter;
+      return matchSearch && matchStatus;
+    })
+    .sort((a, b) =>
+      statusRank(a.status) - statusRank(b.status) ||
+      new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
 
   const sortedInventory = [...inventory]
     .filter(med => {
@@ -389,18 +400,32 @@ export default function PharmacyWorkbench() {
       {/* ── Main Workbench Panel ── */}
       <div className="rounded-3xl bg-slate-900/80 border border-slate-800 shadow-xl overflow-hidden">
 
-        {/* Header */}
-        <div className="p-6 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center space-x-3">
-            <div className="p-2.5 rounded-2xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-              <Pill className="w-6 h-6" />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-white">Pharmacy Dispensing &amp; Drug Safety Station</h3>
-              <p className="text-xs text-slate-400">Prescription queue, inventory management, and dispensing log</p>
-            </div>
+        {/* Toolbar — the station banner above already names the pharmacy, so this
+            row only carries the workbench controls. */}
+        <div className="flex flex-col gap-3 border-b border-slate-800 p-4 sm:flex-row sm:items-center sm:justify-between">
+          {/* Tab Switcher */}
+          <div className="flex flex-wrap rounded-xl bg-slate-950 p-1 border border-slate-800 text-xs font-semibold">
+            <button
+              onClick={() => setActiveTab('prescriptions')}
+              className={`px-3 py-1.5 rounded-lg transition ${activeTab === 'prescriptions' ? 'bg-cyan-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}
+            >
+              Rx Queue <span className="ml-1 font-mono">{statPending}</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('inventory')}
+              className={`px-3 py-1.5 rounded-lg transition ${activeTab === 'inventory' ? 'bg-cyan-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}
+            >
+              Inventory <span className="ml-1 font-mono">{inventory.length}</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('log')}
+              className={`px-3 py-1.5 rounded-lg transition ${activeTab === 'log' ? 'bg-cyan-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}
+            >
+              Dispensing Log <span className="ml-1 font-mono">{dispensedLog.length}</span>
+            </button>
           </div>
-          <div className="flex items-center gap-3 flex-wrap">
+
+          <div className="flex flex-wrap items-center gap-2">
             {/* Search */}
             <div className="relative">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
@@ -409,7 +434,7 @@ export default function PharmacyWorkbench() {
                 placeholder="Search patient, drug…"
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
-                className="pl-8 pr-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 w-48"
+                className="pl-8 pr-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 w-56"
               />
             </div>
             {/* Refresh */}
@@ -420,27 +445,6 @@ export default function PharmacyWorkbench() {
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
-            {/* Tab Switcher */}
-            <div className="flex rounded-xl bg-slate-950 p-1 border border-slate-800 text-xs font-semibold">
-              <button
-                onClick={() => setActiveTab('prescriptions')}
-                className={`px-3 py-1.5 rounded-lg transition ${activeTab === 'prescriptions' ? 'bg-cyan-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}
-              >
-                Rx Queue ({prescriptions.filter(r => r.status === 'ISSUED').length})
-              </button>
-              <button
-                onClick={() => setActiveTab('inventory')}
-                className={`px-3 py-1.5 rounded-lg transition ${activeTab === 'inventory' ? 'bg-cyan-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}
-              >
-                Inventory ({inventory.length})
-              </button>
-              <button
-                onClick={() => setActiveTab('log')}
-                className={`px-3 py-1.5 rounded-lg transition ${activeTab === 'log' ? 'bg-cyan-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}
-              >
-                Dispensing Log
-              </button>
-            </div>
           </div>
         </div>
 

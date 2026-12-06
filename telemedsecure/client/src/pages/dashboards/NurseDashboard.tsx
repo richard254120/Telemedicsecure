@@ -38,6 +38,8 @@ import TriageWorkbench from '../../components/stations/TriageWorkbench';
 import CareCoordinatorWorkbench from '../../components/stations/CareCoordinatorWorkbench';
 import Shell from '../../dashboard-shell/Shell';
 import { accentForRole, brandSubtitleForRole, buildStationNav } from '../../dashboard-shell/navConfig';
+import StationHeader from '../../dashboard-shell/StationHeader';
+import { useNow } from '../../dashboard-shell/hooks/useNow';
 import { Button, ErrorState, Field, INPUT_CLASS } from '../../dashboard-shell/ui';
 import { handoffBadge } from '../../dashboard-shell/handoff';
 import { get as apiGet, patch as apiPatch, post as apiPost, errorMessage } from '../../dashboard-shell/transport';
@@ -443,6 +445,10 @@ export default function NurseDashboard() {
     patients: { value: consultations.length || patients.length, status: 'success' },
   };
   const signOut = () => { logout(); navigate('/login', { replace: true }); };
+  const now = useNow();
+  const waitingCount = consultations.filter(c => ['PENDING', 'CONFIRMED', 'SCHEDULED'].includes(c.status)).length;
+  const orderedMeds = prescriptions.filter(rx => rx.status === 'ISSUED').length;
+  const flaggedEntries = recentEntries.filter(e => e.flagged).length;
   const headerActions = (
     <>
       <NotificationBell getAuthHeaders={getAuthHeaders} userId={user?.id} />
@@ -479,6 +485,30 @@ export default function NurseDashboard() {
         onOpenTwoFactor={() => setShow2FAModal(true)}
         onSignOut={signOut}
       >
+        <StationHeader
+          eyebrow="Nursing Station · Shift command"
+          title="Vitals, triage & medication safety"
+          subtitle="Capture vitals and NEWS2, clear the triage queue, and sign off medication from one workspace."
+          icon={HeartPulse}
+          accent="emerald"
+          meta={
+            <span className="flex flex-col text-right leading-tight">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-slate-500">
+                {new Date(now).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}
+              </span>
+              <span className="font-semibold text-slate-300">
+                {user?.firstName} {user?.lastName} · on duty
+              </span>
+            </span>
+          }
+          stats={[
+            { label: 'Waiting room', value: waitingCount, hint: 'Patients in queue', tone: 'warning' },
+            { label: 'Vitals captured', value: recentEntries.length, hint: 'This shift', tone: 'success' },
+            { label: 'Orders to give', value: orderedMeds, hint: 'Signed by physician', tone: 'info' },
+            { label: 'Clinical flags', value: flaggedEntries, hint: 'Escalated measurements', tone: 'danger' },
+          ]}
+        />
+
         {loadError && !loading && (
           <ErrorState message={loadError} onRetry={fetchNurseData} />
         )}
@@ -488,7 +518,7 @@ export default function NurseDashboard() {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
             {/* Form */}
             <div className="lg:col-span-2 space-y-6">
-              <form onSubmit={handleSubmitVitals} className="bg-slate-800/80 p-8 rounded-3xl border border-slate-700/80 shadow-xl space-y-6">
+              <form onSubmit={handleSubmitVitals} className="space-y-6 rounded-2xl border border-slate-700/70 bg-slate-800/60 p-6 shadow-lg">
                 <div>
                   <h2 className="text-lg font-bold text-white flex items-center space-x-2">
                     <Activity className="w-5 h-5 text-emerald-400" />
@@ -541,7 +571,7 @@ export default function NurseDashboard() {
                 {/* Vitals Inputs */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {/* BP */}
-                  <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-2">
+                  <div className="space-y-2 rounded-xl border border-slate-700/60 bg-slate-900/50 p-4">
                     <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider block">
                       Blood Pressure (mmHg)
                     </label>
@@ -565,7 +595,7 @@ export default function NurseDashboard() {
                   </div>
 
                   {/* Heart Rate */}
-                  <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-2">
+                  <div className="space-y-2 rounded-xl border border-slate-700/60 bg-slate-900/50 p-4">
                     <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider block">
                       Heart Rate (bpm)
                     </label>
@@ -579,7 +609,7 @@ export default function NurseDashboard() {
                   </div>
 
                   {/* SpO2 */}
-                  <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-2">
+                  <div className="space-y-2 rounded-xl border border-slate-700/60 bg-slate-900/50 p-4">
                     <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider block">
                       Oxygen Saturation SpO2 (%)
                     </label>
@@ -593,7 +623,7 @@ export default function NurseDashboard() {
                   </div>
 
                   {/* Temperature */}
-                  <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-2">
+                  <div className="space-y-2 rounded-xl border border-slate-700/60 bg-slate-900/50 p-4">
                     <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider block">
                       Body Temperature (°C)
                     </label>
@@ -608,7 +638,7 @@ export default function NurseDashboard() {
                   </div>
 
                   {/* Respiration Rate */}
-                  <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-2">
+                  <div className="space-y-2 rounded-xl border border-slate-700/60 bg-slate-900/50 p-4">
                     <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider block">
                       Respiratory Rate (breaths/min)
                     </label>
@@ -622,7 +652,7 @@ export default function NurseDashboard() {
                   </div>
 
                   {/* Consciousness Level */}
-                  <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-2">
+                  <div className="space-y-2 rounded-xl border border-slate-700/60 bg-slate-900/50 p-4">
                     <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider block">
                       Consciousness (ACVPU)
                     </label>
@@ -720,11 +750,18 @@ export default function NurseDashboard() {
                 <span>Recent Recorded Vitals</span>
               </h3>
 
-              <div className="space-y-3">
+              <div className="max-h-[calc(100vh-340px)] space-y-3 overflow-y-auto pr-1">
+                {recentEntries.length === 0 && (
+                  <div className="rounded-2xl border border-slate-700/70 bg-slate-800/60 px-5 py-10 text-center">
+                    <HeartPulse className="mx-auto mb-2 h-8 w-8 text-slate-600" />
+                    <p className="text-xs font-semibold text-slate-400">No vitals captured on this shift yet.</p>
+                    <p className="mt-1 text-[11px] text-slate-500">Captured measurements appear here, ready to send to the patient.</p>
+                  </div>
+                )}
                 {recentEntries.map(entry => (
                   <div
                     key={entry.id}
-                    className="p-4 rounded-2xl bg-slate-800/80 border border-slate-700/80 space-y-2 shadow"
+                    className="space-y-2 rounded-2xl border border-slate-700/70 bg-slate-800/60 p-4 shadow"
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-white">{entry.patientName}</span>
