@@ -27,6 +27,15 @@ router.get('/call-alerts', async (req, res) => {
     const user = (req as any).user;
     const now = new Date();
 
+    // Only clinical call participants (Patient, Doctor, Nurse) receive scheduled call alerts
+    if (user.role !== Role.PATIENT && user.role !== Role.DOCTOR && user.role !== Role.NURSE) {
+      return res.json({
+        waitingRooms: [],
+        dueConsultations: [],
+        serverTime: now.toISOString(),
+      });
+    }
+
     // 1. Snapshot of active waiting call rooms
     const allWaitingRooms = getWaitingRoomsSnapshot();
 

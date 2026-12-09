@@ -186,9 +186,11 @@ export default function ConsultationCallAlert() {
     navigate(`/call/${consultationId}`);
   };
 
+  const isCallAlertRole = Boolean(user && ['DOCTOR', 'PATIENT', 'NURSE'].includes(user.role));
+
   // ── Polling & REST Synchronization ──────────────────────────────────────────
   const checkAlertsFromApi = useCallback(async () => {
-    if (!user) return;
+    if (!user || !isCallAlertRole) return;
     try {
       const headers = { ...getAuthHeaders(), Accept: 'application/json' };
       const res = await fetch(`${API_BASE}/consultations/call-alerts`, { headers });
@@ -286,7 +288,7 @@ export default function ConsultationCallAlert() {
 
   // ── WebSocket Integration ──────────────────────────────────────────────────
   useEffect(() => {
-    if (!user) return;
+    if (!user || !isCallAlertRole) return;
 
     checkAlertsFromApi();
 
