@@ -186,12 +186,12 @@ const Shell: React.FC<ShellProps> = ({
       {backgroundImage && (
         <>
           <div
-            className="fixed inset-0 bg-cover bg-center bg-no-repeat pointer-events-none z-0"
+            className="fixed inset-0 bg-cover bg-center bg-no-repeat brightness-110 pointer-events-none z-0"
             style={{ backgroundImage: `url(${backgroundImage})` }}
             aria-hidden="true"
           />
           <div
-            className="fixed inset-0 bg-slate-950/75 backdrop-blur-[1px] pointer-events-none z-0"
+            className="fixed inset-0 bg-slate-950/45 pointer-events-none z-0"
             aria-hidden="true"
           />
         </>

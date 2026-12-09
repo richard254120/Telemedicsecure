@@ -482,11 +482,11 @@ export default function Login() {
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-center py-10 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
       {/* Full-screen background image */}
       <div
-        className="fixed inset-0 bg-cover bg-center bg-no-repeat pointer-events-none z-0"
+        className="fixed inset-0 bg-cover bg-center bg-no-repeat brightness-110 pointer-events-none z-0"
         style={{ backgroundImage: `url(${bgImage})` }}
         aria-hidden="true"
       />
-      <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-[2px] pointer-events-none z-0" aria-hidden="true" />
+      <div className="fixed inset-0 bg-slate-950/40 pointer-events-none z-0" aria-hidden="true" />
 
       {/* Background ambient glow effects */}
       <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[500px] bg-cyan-500/10 rounded-full blur-3xl pointer-events-none z-0" />

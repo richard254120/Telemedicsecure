@@ -188,11 +188,11 @@ export default function Home() {
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col selection:bg-cyan-500 selection:text-white relative overflow-hidden">
       {/* Full-screen background image */}
       <div
-        className="fixed inset-0 bg-cover bg-center bg-no-repeat pointer-events-none z-0"
+        className="fixed inset-0 bg-cover bg-center bg-no-repeat brightness-110 pointer-events-none z-0"
         style={{ backgroundImage: `url(${bgImage})` }}
         aria-hidden="true"
       />
-      <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-[1px] pointer-events-none z-0" aria-hidden="true" />
+      <div className="fixed inset-0 bg-slate-950/45 pointer-events-none z-0" aria-hidden="true" />
 
       {/* Dynamic Background Mesh Gradients */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[1200px] h-[650px] bg-gradient-to-b from-cyan-500/15 via-blue-600/10 to-transparent blur-3xl pointer-events-none z-0" />
