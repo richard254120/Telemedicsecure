@@ -111,8 +111,10 @@ export const setupSignaling = (io: Server) => {
         socket.join(`role-${role}`);
       }
       socketSessionMap.set(socket.id, { consultationId, userId, role });
-      socket.to(consultationId).emit('user-joined', { userId, role });
-      console.log(`User ${userId} (${role}) joined ${consultationId}`);
+      socket.to(consultationId).emit('user-joined', { userId, role, socketId: socket.id });
+      const roomSize = io.sockets.adapter.rooms.get(consultationId)?.size || 1;
+      io.to(consultationId).emit('room-state', { consultationId, peerCount: roomSize });
+      console.log(`User ${userId} (${role}) joined ${consultationId} (peers: ${roomSize})`);
 
       // Track active call participants & dispatch immediate alerts
       try {
@@ -268,6 +270,8 @@ export const setupSignaling = (io: Server) => {
     socket.on('leave-room', (data: { consultationId: string, userId?: string }) => {
       handleSocketLeavingRoom(socket, data.consultationId);
       socket.leave(data.consultationId);
+      const roomSize = io.sockets.adapter.rooms.get(data.consultationId)?.size || 0;
+      socket.to(data.consultationId).emit('room-state', { consultationId: data.consultationId, peerCount: roomSize });
       socket.to(data.consultationId).emit('user-left', { userId: data.userId });
       console.log(`User ${data.userId || socket.id} left ${data.consultationId}`);
     });
@@ -280,6 +284,8 @@ export const setupSignaling = (io: Server) => {
       }
       for (const room of socket.rooms) {
         if (room !== socket.id) {
+          const currentSize = io.sockets.adapter.rooms.get(room)?.size || 1;
+          socket.to(room).emit('room-state', { consultationId: room, peerCount: Math.max(0, currentSize - 1) });
           socket.to(room).emit('user-left', { socketId: socket.id });
         }
       }

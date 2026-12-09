@@ -68,8 +68,16 @@ export default function CallRoom() {
   const remoteStreamRef = useRef<MediaStream>(new MediaStream());
   const [hasRemoteStream, setHasRemoteStream] = useState<boolean>(false);
   const [peerConnected, setPeerConnected] = useState<boolean>(false);
+  const [peerInRoom, setPeerInRoom] = useState<boolean>(false);
+  const [roomPeerCount, setRoomPeerCount] = useState<number>(1);
+  const [autoplayMuted, setAutoplayMuted] = useState<boolean>(false);
   const [callStatus, setCallStatus] = useState<'INITIALIZING' | 'WAITING_FOR_PEER' | 'CONNECTED' | 'DISCONNECTED'>('INITIALIZING');
   const [iceDebugState, setIceDebugState] = useState<string>('initializing');
+  const userRef = useRef(user);
+  userRef.current = user;
+  const makingOfferRef = useRef<boolean>(false);
+  const hasRemoteStreamRef = useRef<boolean>(false);
+  const peerInRoomRef = useRef<boolean>(false);
 
   // Video Element Refs
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -118,6 +126,7 @@ export default function CallRoom() {
       localStreamRef.current = stream;
       if (localVideoRef.current) {
         localVideoRef.current.srcObject = stream;
+        localVideoRef.current.play().catch(() => {});
       }
       return stream;
     } catch (err: any) {
@@ -144,28 +153,59 @@ export default function CallRoom() {
     const pc = new RTCPeerConnection(ICE_SERVERS);
     pcRef.current = pc;
 
-    // Attach local audio/video tracks (or recvonly transceivers so remote video still renders if camera is blocked)
+    const attachAndPlayRemoteVideo = () => {
+      const videoEl = remoteVideoRef.current;
+      if (!videoEl) return;
+      if (videoEl.srcObject !== remoteStreamRef.current) {
+        videoEl.srcObject = remoteStreamRef.current;
+      }
+      videoEl.play().catch(() => {
+        // Browser autoplay policy may block unmuted playback; mute and retry so video renders immediately
+        videoEl.muted = true;
+        setAutoplayMuted(true);
+        videoEl.play().catch(() => {});
+      });
+    };
+
+    // Attach local audio/video tracks and ensure recvonly transceivers exist for any missing kind
+    const hasVideoTrack = Boolean(localStream && localStream.getVideoTracks().length > 0);
+    const hasAudioTrack = Boolean(localStream && localStream.getAudioTracks().length > 0);
+
     if (localStream && localStream.getTracks().length > 0) {
       localStream.getTracks().forEach((track) => {
         pc.addTrack(track, localStream);
       });
-    } else {
+    }
+    if (!hasVideoTrack) {
       pc.addTransceiver('video', { direction: 'recvonly' });
+    }
+    if (!hasAudioTrack) {
       pc.addTransceiver('audio', { direction: 'recvonly' });
     }
 
     // Handle remote track reception
     pc.ontrack = (event) => {
       console.log('[WebRTC] Received remote track:', event.track.kind);
+      const addTrackIfMissing = (track: MediaStreamTrack) => {
+        if (!remoteStreamRef.current.getTracks().some((t) => t.id === track.id)) {
+          remoteStreamRef.current.addTrack(track);
+        }
+      };
+
       if (event.streams && event.streams[0]) {
-        remoteStreamRef.current = event.streams[0];
+        event.streams[0].getTracks().forEach(addTrackIfMissing);
       } else {
-        remoteStreamRef.current.addTrack(event.track);
+        addTrackIfMissing(event.track);
       }
-      if (remoteVideoRef.current) {
-        remoteVideoRef.current.srcObject = remoteStreamRef.current;
-        remoteVideoRef.current.play().catch(() => {});
-      }
+
+      event.track.onunmute = () => {
+        attachAndPlayRemoteVideo();
+        hasRemoteStreamRef.current = true;
+        setHasRemoteStream(true);
+      };
+
+      attachAndPlayRemoteVideo();
+      hasRemoteStreamRef.current = true;
       setHasRemoteStream(true);
       setPeerConnected(true);
       setCallStatus('CONNECTED');
@@ -183,9 +223,10 @@ export default function CallRoom() {
 
     let iceRestartTimer: any = null;
     const triggerAutoIceRestart = async () => {
-      if (!pcRef.current || pcRef.current.signalingState === 'closed') return;
+      if (!pcRef.current || pcRef.current.signalingState === 'closed' || makingOfferRef.current) return;
       try {
         console.log('[WebRTC] Auto-restarting ICE to recover media...');
+        makingOfferRef.current = true;
         setIceDebugState('restarting');
         const offer = await pcRef.current.createOffer({
           iceRestart: true,
@@ -193,9 +234,11 @@ export default function CallRoom() {
           offerToReceiveVideo: true,
         });
         await pcRef.current.setLocalDescription(offer);
-        s.emit('offer', { consultationId: id, offer });
+        s.emit('offer', { consultationId: id, offer: pcRef.current.localDescription });
       } catch (err) {
         console.warn('[WebRTC] Auto ICE restart failed:', err);
+      } finally {
+        makingOfferRef.current = false;
       }
     };
 
@@ -262,10 +305,15 @@ export default function CallRoom() {
     let cancelled = false;
     let activeStream: MediaStream | null = null;
     let isReady = false;
+    let hasJoinedInitially = false;
+    let lastJoinedSocketId: string | undefined;
     let pubKeyHex = '';
     let fp = '';
     const pendingIceCandidates: RTCIceCandidateInit[] = [];
     let pendingOffer: RTCSessionDescriptionInit | null = null;
+    let retryOfferInterval: ReturnType<typeof setInterval> | null = null;
+
+    const isPolitePeer = () => (userRef.current?.role || 'PATIENT') === 'PATIENT';
 
     const flushIceCandidates = async (pc: RTCPeerConnection) => {
       while (pendingIceCandidates.length > 0) {
@@ -280,15 +328,44 @@ export default function CallRoom() {
       }
     };
 
+    const sendOffer = async (iceRestart = false) => {
+      const pc = pcRef.current;
+      if (!pc || pc.signalingState === 'closed' || makingOfferRef.current) return;
+      if (!iceRestart && pc.signalingState !== 'stable') return;
+      try {
+        makingOfferRef.current = true;
+        const offer = await pc.createOffer({
+          iceRestart,
+          offerToReceiveAudio: true,
+          offerToReceiveVideo: true,
+        });
+        await pc.setLocalDescription(offer);
+        s.emit('offer', { consultationId: id, offer: pc.localDescription });
+      } catch (err) {
+        console.error('[WebRTC] Failed to create offer:', err);
+      } finally {
+        makingOfferRef.current = false;
+      }
+    };
+
     const handleIncomingOffer = async (offer: RTCSessionDescriptionInit) => {
       const pc = pcRef.current;
-      if (!pc) return;
+      if (!pc || pc.signalingState === 'closed') return;
       try {
+        const offerCollision = makingOfferRef.current || pc.signalingState !== 'stable';
+        if (!isPolitePeer() && offerCollision) {
+          console.log('[WebRTC] Impolite peer ignoring colliding offer');
+          return;
+        }
+        if (pc.signalingState === 'have-local-offer') {
+          console.log('[WebRTC] Polite peer rolling back local offer to accept remote offer');
+          await pc.setLocalDescription({ type: 'rollback' });
+        }
         await pc.setRemoteDescription(new RTCSessionDescription(offer));
         await flushIceCandidates(pc);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
-        s.emit('answer', { consultationId: id, answer });
+        s.emit('answer', { consultationId: id, answer: pc.localDescription });
       } catch (err) {
         console.error('[WebRTC] Failed to handle offer:', err);
       }
@@ -315,11 +392,15 @@ export default function CallRoom() {
       createPeerConnection(s, activeStream);
       isReady = true;
 
+      const currentUser = userRef.current;
+
       // Step D: Join Room
+      hasJoinedInitially = true;
+      lastJoinedSocketId = s.id;
       s.emit('join-room', {
         consultationId: id,
-        userId: user?.id || 'anonymous',
-        role: user?.role || 'PATIENT',
+        userId: currentUser?.id || 'anonymous',
+        role: currentUser?.role || 'PATIENT',
       });
 
       // Broadcast ECDH Public Key
@@ -327,16 +408,16 @@ export default function CallRoom() {
         consultationId: id,
         publicKey: pubKeyHex,
         fingerprint: fp,
-        userId: user?.id || 'anonymous',
+        userId: currentUser?.id || 'anonymous',
       });
 
       setCallStatus('WAITING_FOR_PEER');
 
       // If doctor joins, initiate consultation status in DB
-      if (user?.role === 'DOCTOR') {
+      if (currentUser?.role === 'DOCTOR') {
         s.emit('start-consultation', {
           consultationId: id,
-          userId: user.id,
+          userId: currentUser.id,
         });
       }
 
@@ -346,31 +427,61 @@ export default function CallRoom() {
         pendingOffer = null;
         await handleIncomingOffer(queued);
       }
+
+      // Self-heal if both peers are in room but remote stream has not arrived yet
+      retryOfferInterval = setInterval(() => {
+        if (cancelled) return;
+        const pc = pcRef.current;
+        if (peerInRoomRef.current && !hasRemoteStreamRef.current && pc && pc.signalingState === 'stable' && !makingOfferRef.current) {
+          if (!isPolitePeer() || pc.iceConnectionState === 'new') {
+            console.log('[WebRTC] Both peers in room but no media yet — sending recovery offer...');
+            void sendOffer(pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected');
+          }
+        }
+      }, 4000);
     };
 
     setupSession();
 
     // Re-join room automatically if Socket.IO reconnects mid-call (e.g. Render idle timeout)
     s.on('connect', () => {
-      if (!isReady || cancelled) return;
+      if (!isReady || cancelled || !hasJoinedInitially) return;
+      if (lastJoinedSocketId && lastJoinedSocketId === s.id) return;
+      if (!lastJoinedSocketId) {
+        lastJoinedSocketId = s.id;
+        return;
+      }
+      lastJoinedSocketId = s.id;
+      const currentUser = userRef.current;
       s.emit('join-room', {
         consultationId: id,
-        userId: user?.id || 'anonymous',
-        role: user?.role || 'PATIENT',
+        userId: currentUser?.id || 'anonymous',
+        role: currentUser?.role || 'PATIENT',
       });
       if (pubKeyHex) {
         s.emit('exchange-public-key', {
           consultationId: id,
           publicKey: pubKeyHex,
           fingerprint: fp,
-          userId: user?.id || 'anonymous',
+          userId: currentUser?.id || 'anonymous',
         });
       }
+    });
+
+    s.on('room-state', (data: { consultationId?: string; peerCount?: number }) => {
+      if (data?.consultationId && data.consultationId !== id) return;
+      const count = data?.peerCount || 1;
+      setRoomPeerCount(count);
+      const twoOrMore = count >= 2;
+      peerInRoomRef.current = twoOrMore;
+      setPeerInRoom(twoOrMore);
     });
 
     // Socket Event: Peer Joined
     s.on('user-joined', async () => {
       console.log('[WebRTC] Another peer joined room. Initiating offer...');
+      peerInRoomRef.current = true;
+      setPeerInRoom(true);
       setCallStatus('WAITING_FOR_PEER');
 
       // Re-share ECDH public key so the newly joined peer derives the chat secret too
@@ -379,22 +490,13 @@ export default function CallRoom() {
           consultationId: id,
           publicKey: pubKeyHex,
           fingerprint: fp,
-          userId: user?.id || 'anonymous',
+          userId: userRef.current?.id || 'anonymous',
         });
       }
 
       // Create WebRTC offer with local tracks attached
       if (isReady && pcRef.current) {
-        try {
-          const offer = await pcRef.current.createOffer({
-            offerToReceiveAudio: true,
-            offerToReceiveVideo: true,
-          });
-          await pcRef.current.setLocalDescription(offer);
-          s.emit('offer', { consultationId: id, offer });
-        } catch (err) {
-          console.error('[WebRTC] Failed to create offer:', err);
-        }
+        await sendOffer(false);
       }
     });
 
@@ -481,6 +583,7 @@ export default function CallRoom() {
       if (iceState === 'connected' || iceState === 'completed' || connState === 'connected') {
         return;
       }
+      hasRemoteStreamRef.current = false;
       setHasRemoteStream(false);
       setPeerConnected(false);
       setCallStatus('WAITING_FOR_PEER');
@@ -497,13 +600,16 @@ export default function CallRoom() {
 
     return () => {
       cancelled = true;
+      if (retryOfferInterval) {
+        clearInterval(retryOfferInterval);
+      }
       if (activeStream) {
         activeStream.getTracks().forEach((track) => track.stop());
       }
       if (pcRef.current) {
         pcRef.current.close();
       }
-      s.emit('leave-room', { consultationId: id, userId: user?.id });
+      s.emit('leave-room', { consultationId: id, userId: userRef.current?.id });
       s.disconnect();
     };
   }, [id]);
@@ -735,6 +841,22 @@ export default function CallRoom() {
               }`}
           />
 
+          {hasRemoteStream && autoplayMuted && (
+            <button
+              type="button"
+              onClick={() => {
+                if (remoteVideoRef.current) {
+                  remoteVideoRef.current.muted = false;
+                  remoteVideoRef.current.play().catch(() => {});
+                }
+                setAutoplayMuted(false);
+              }}
+              className="absolute top-4 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-lg transition"
+            >
+              Tap to Unmute Remote Audio
+            </button>
+          )}
+
           {/* Fallback Overlay when Remote Peer is not yet transmitting */}
           {!hasRemoteStream && (
             <div className="absolute inset-0 flex flex-col items-center justify-center bg-radial from-slate-900 to-black p-6 text-center">
@@ -751,7 +873,10 @@ export default function CallRoom() {
               <p className="text-slate-400 text-xs max-w-md mb-4 leading-relaxed">
                 Both endpoints are negotiating ECDH P-256 session parameters. Video frames are transmitted peer-to-peer using WebRTC.
               </p>
-              <div className="mb-5 flex items-center gap-2">
+              <div className="mb-5 flex flex-wrap items-center justify-center gap-2">
+                <span className="text-[11px] font-mono px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-slate-300">
+                  Peers: {roomPeerCount} {peerInRoom ? '(Both Joined)' : '(Waiting)'}
+                </span>
                 <span className="text-[11px] font-mono px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-slate-300">
                   ICE: {iceDebugState}
                 </span>
