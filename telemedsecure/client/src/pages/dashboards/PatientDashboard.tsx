@@ -44,6 +44,7 @@ import { PrescriptionAuditTrail } from '../../components/PrescriptionAuditTrail'
 import { TwoFactorSetupModal } from '../../components/TwoFactorSetupModal';
 import { ClinicalChatDrawer } from '../../components/ClinicalChatDrawer';
 import Shell from '../../dashboard-shell/Shell';
+import patientBg from '../../components/patient.jpeg';
 import { VERIFICATION_GROUP, accentForRole, brandSubtitleForRole } from '../../dashboard-shell/navConfig';
 import { Button, ErrorState, Panel, Badge, SecretField, Field, EmptyState, INPUT_CLASS } from '../../dashboard-shell/ui';
 import { get as apiGet, post as apiPost, patch as apiPatch, errorMessage } from '../../dashboard-shell/transport';
@@ -704,6 +705,7 @@ export default function PatientDashboard() {
         headerActions={headerActions}
         onOpenTwoFactor={() => setShow2FAModal(true)}
         onSignOut={signOut}
+        backgroundImage={patientBg}
       >
         {loadError && !loading && (
           <ErrorState message={loadError} onRetry={fetchPatientData} />

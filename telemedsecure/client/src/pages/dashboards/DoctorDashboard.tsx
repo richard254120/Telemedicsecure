@@ -57,6 +57,7 @@ import { PrescriptionDocumentModal } from '../../components/PrescriptionDocument
 import { TwoFactorSetupModal } from '../../components/TwoFactorSetupModal';
 import { ClinicalChatDrawer } from '../../components/ClinicalChatDrawer';
 import Shell from '../../dashboard-shell/Shell';
+import doctorBg from '../../components/doctor.jpeg';
 import { accentForRole, brandSubtitleForRole, buildStationNav } from '../../dashboard-shell/navConfig';
 import StationHeader from '../../dashboard-shell/StationHeader';
 import { Button, Panel, Badge, Field, EmptyState, INPUT_CLASS } from '../../dashboard-shell/ui';
@@ -1143,6 +1144,7 @@ export default function DoctorDashboard() {
         headerActions={headerActions}
         onOpenTwoFactor={() => setShow2FAModal(true)}
         onSignOut={signOut}
+        backgroundImage={doctorBg}
       >
         {/* Global Action Notifications */}
         {actionSuccess && (

@@ -112,5 +112,6 @@ export interface ShellProps {
   onOpenTwoFactor?: () => void;
   onSignOut: () => void;
   mainId?: string;
+  backgroundImage?: string;
   children: ReactNode;
 }

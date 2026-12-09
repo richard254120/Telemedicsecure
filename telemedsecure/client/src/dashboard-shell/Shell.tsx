@@ -97,6 +97,7 @@ const Shell: React.FC<ShellProps> = ({
   onOpenTwoFactor,
   onSignOut,
   mainId = 'station-main',
+  backgroundImage,
   children,
 }) => {
   const navigate = useNavigate();
@@ -181,7 +182,20 @@ const Shell: React.FC<ShellProps> = ({
   );
 
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100">
+    <div className="min-h-screen bg-slate-900 text-slate-100 relative">
+      {backgroundImage && (
+        <>
+          <div
+            className="fixed inset-0 bg-cover bg-center bg-no-repeat pointer-events-none z-0"
+            style={{ backgroundImage: `url(${backgroundImage})` }}
+            aria-hidden="true"
+          />
+          <div
+            className="fixed inset-0 bg-slate-950/75 backdrop-blur-[1px] pointer-events-none z-0"
+            aria-hidden="true"
+          />
+        </>
+      )}
       <a
         href={`#${mainId}`}
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-purple-600 focus:px-3 focus:py-2 focus:text-xs"
@@ -190,7 +204,7 @@ const Shell: React.FC<ShellProps> = ({
       </a>
 
       {/* Desktop rail */}
-      <aside className="fixed inset-y-0 left-0 hidden w-[264px] border-r border-slate-800 bg-slate-900/95 lg:block">
+      <aside className="fixed inset-y-0 left-0 z-20 hidden w-[264px] border-r border-slate-800 bg-slate-900/90 backdrop-blur-md lg:block">
         {sidebarInner}
       </aside>
 
@@ -204,7 +218,7 @@ const Shell: React.FC<ShellProps> = ({
         </div>
       )}
 
-      <div className="lg:pl-[264px]">
+      <div className="relative z-10 lg:pl-[264px]">
         <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-900/90 backdrop-blur-xl">
           <div className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-6">
             <button

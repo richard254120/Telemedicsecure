@@ -37,6 +37,7 @@ import { ClinicalChatDrawer } from '../../components/ClinicalChatDrawer';
 import TriageWorkbench from '../../components/stations/TriageWorkbench';
 import CareCoordinatorWorkbench from '../../components/stations/CareCoordinatorWorkbench';
 import Shell from '../../dashboard-shell/Shell';
+import nurseBg from '../../components/nurse.jpeg';
 import { accentForRole, brandSubtitleForRole, buildStationNav } from '../../dashboard-shell/navConfig';
 import StationHeader from '../../dashboard-shell/StationHeader';
 import { useNow } from '../../dashboard-shell/hooks/useNow';
@@ -484,6 +485,7 @@ export default function NurseDashboard() {
         headerActions={headerActions}
         onOpenTwoFactor={() => setShow2FAModal(true)}
         onSignOut={signOut}
+        backgroundImage={nurseBg}
       >
         <StationHeader
           eyebrow="Nursing Station · Shift command"
