@@ -17,6 +17,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Calendar, FileSearch, LockKeyhole, LogIn, UserPlus } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import Shell from '../../dashboard-shell/Shell';
+import adminBg from '../../components/admin.jpeg';
 import { ADMIN_NAV, isAdminSectionId, type AdminSectionId } from '../../dashboard-shell/navConfig';
 import { Button, SkeletonGrid, SkeletonRows, ToastViewport } from './admin/components/ui';
 import { AUTH_EXPIRED_EVENT } from './admin/api';
@@ -331,6 +332,7 @@ const AdminDashboard: React.FC = () => {
         onOpenTwoFactor={openTwoFactor}
         onSignOut={signOut}
         mainId="admin-main"
+        backgroundImage={adminBg}
       >
         {panel}
       </Shell>
