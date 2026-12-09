@@ -24,11 +24,7 @@ export function formatPercent(value: MaybeNumber): string {
 
 export function formatCurrency(value: MaybeNumber): string {
   if (value === null || value === undefined || Number.isNaN(value)) return UNREPORTED;
-  return value.toLocaleString(undefined, {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 0,
-  });
+  return `KSh ${value.toLocaleString('en-KE', { maximumFractionDigits: 0 })}`;
 }
 
 export function formatUptime(seconds: MaybeNumber): string {

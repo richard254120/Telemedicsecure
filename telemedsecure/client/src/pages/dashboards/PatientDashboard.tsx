@@ -758,7 +758,7 @@ export default function PatientDashboard() {
                 },
                 {
                   label: 'Balance due',
-                  value: `$${balanceDue.toFixed(2)}`,
+                  value: `KSh ${balanceDue.toFixed(2)}`,
                   hint: 'Unpaid statements',
                   icon: CreditCard,
                   tone: 'text-amber-300',
@@ -1530,7 +1530,7 @@ export default function PatientDashboard() {
               <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 shadow-lg">
                 <span className="text-xs font-medium text-slate-400 block">Total Balance Due</span>
                 <span className="text-2xl font-extrabold text-amber-400 font-mono mt-1 block">
-                  ${patientInvoices
+                  KSh {patientInvoices
                     .filter(i => i.status !== 'PAID' && i.status !== 'CANCELLED')
                     .reduce((acc, i) => acc + i.patientDue, 0)
                     .toFixed(2)}
@@ -1543,7 +1543,7 @@ export default function PatientDashboard() {
               <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 shadow-lg">
                 <span className="text-xs font-medium text-slate-400 block">Covered by Insurance</span>
                 <span className="text-2xl font-extrabold text-emerald-400 font-mono mt-1 block">
-                  ${patientInvoices.reduce((acc, i) => acc + i.insuranceCovered, 0).toFixed(2)}
+                  KSh {patientInvoices.reduce((acc, i) => acc + i.insuranceCovered, 0).toFixed(2)}
                 </span>
                 <span className="text-[11px] text-emerald-500/80 mt-1 block">
                   Active In-Network Benefits Applied
@@ -1613,13 +1613,13 @@ export default function PatientDashboard() {
                             </span>
                           </td>
                           <td className="px-4 py-3.5 font-mono text-white">
-                            ${inv.totalAmount.toFixed(2)}
+                            KSh {inv.totalAmount.toFixed(2)}
                           </td>
                           <td className="px-4 py-3.5 font-mono text-emerald-400">
-                            ${inv.insuranceCovered.toFixed(2)}
+                            KSh {inv.insuranceCovered.toFixed(2)}
                           </td>
                           <td className="px-4 py-3.5 font-mono text-amber-400 font-bold">
-                            ${inv.patientDue.toFixed(2)}
+                            KSh {inv.patientDue.toFixed(2)}
                           </td>
                           <td className="px-4 py-3.5">
                             <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${
@@ -1853,7 +1853,7 @@ export default function PatientDashboard() {
                     <span className="font-mono text-amber-400 font-bold mr-2">{item.cptCode || 'CPT'}</span>
                     <span className="text-white">{item.description}</span>
                   </div>
-                  <span className="font-mono font-bold text-white">${item.totalPrice.toFixed(2)}</span>
+                  <span className="font-mono font-bold text-white">KSh {item.totalPrice.toFixed(2)}</span>
                 </div>
               ))}
             </div>
@@ -1861,15 +1861,15 @@ export default function PatientDashboard() {
             <div className="p-4 rounded-xl bg-slate-950 font-mono text-xs space-y-1.5">
               <div className="flex justify-between text-slate-400">
                 <span>Total Charges:</span>
-                <span className="text-white">${selectedStatementView.totalAmount.toFixed(2)}</span>
+                <span className="text-white">KSh {selectedStatementView.totalAmount.toFixed(2)}</span>
               </div>
               <div className="flex justify-between text-emerald-400">
                 <span>Insurance Paid:</span>
-                <span>-${selectedStatementView.insuranceCovered.toFixed(2)}</span>
+                <span>-KSh {selectedStatementView.insuranceCovered.toFixed(2)}</span>
               </div>
               <div className="flex justify-between text-amber-400 font-bold text-sm pt-2 border-t border-slate-800">
                 <span>Your Due Balance:</span>
-                <span>${selectedStatementView.patientDue.toFixed(2)}</span>
+                <span>KSh {selectedStatementView.patientDue.toFixed(2)}</span>
               </div>
             </div>
 
@@ -1909,7 +1909,7 @@ export default function PatientDashboard() {
             <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
               <span className="text-xs text-slate-400">Amount Due</span>
               <span className="text-xl font-bold text-amber-400 font-mono">
-                ${selectedInvoiceToPay.patientDue.toFixed(2)}
+                KSh {selectedInvoiceToPay.patientDue.toFixed(2)}
               </span>
             </div>
 
@@ -1958,7 +1958,7 @@ export default function PatientDashboard() {
                 ) : (
                   <CreditCard className="w-4 h-4" />
                 )}
-                <span>Authorize & Pay ${selectedInvoiceToPay.patientDue.toFixed(2)}</span>
+                <span>Authorize & Pay KSh {selectedInvoiceToPay.patientDue.toFixed(2)}</span>
               </button>
             </div>
           </div>

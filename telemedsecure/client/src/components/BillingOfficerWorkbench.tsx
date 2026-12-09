@@ -409,7 +409,7 @@ export default function BillingOfficerWorkbench() {
                 </div>
               </div>
               <p className="text-2xl font-extrabold text-white mt-2 font-mono">
-                ${stats.summary.totalBilled.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                KSh {stats.summary.totalBilled.toLocaleString('en-KE', { minimumFractionDigits: 2 })}
               </p>
               <div className="mt-2 flex items-center text-[11px] text-blue-400">
                 <span>{stats.summary.totalInvoices} Encounters Processed</span>
@@ -424,7 +424,7 @@ export default function BillingOfficerWorkbench() {
                 </div>
               </div>
               <p className="text-2xl font-extrabold text-white mt-2 font-mono">
-                ${stats.summary.totalCollected.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                KSh {stats.summary.totalCollected.toLocaleString('en-KE', { minimumFractionDigits: 2 })}
               </p>
               <div className="mt-2 flex items-center text-[11px] text-emerald-400">
                 <span>{stats.summary.paidInvoicesCount} Invoices Fully Settled</span>
@@ -439,7 +439,7 @@ export default function BillingOfficerWorkbench() {
                 </div>
               </div>
               <p className="text-2xl font-extrabold text-amber-400 mt-2 font-mono">
-                ${stats.summary.totalPatientDue.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                KSh {stats.summary.totalPatientDue.toLocaleString('en-KE', { minimumFractionDigits: 2 })}
               </p>
               <div className="mt-2 flex items-center text-[11px] text-slate-400">
                 <span>{stats.summary.pendingInvoicesCount} Pending Patient Statements</span>
@@ -479,7 +479,7 @@ export default function BillingOfficerWorkbench() {
               <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-center">
                 <span className="text-[11px] text-slate-400 block uppercase tracking-wider font-semibold">0 - 30 Days (Current)</span>
                 <span className="text-lg font-bold text-emerald-400 font-mono mt-1 block">
-                  ${stats.arAging.current.toFixed(2)}
+                  KSh {stats.arAging.current.toFixed(2)}
                 </span>
                 <span className="text-[10px] text-emerald-500/80">Optimal Recovery</span>
               </div>
@@ -487,7 +487,7 @@ export default function BillingOfficerWorkbench() {
               <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-center">
                 <span className="text-[11px] text-slate-400 block uppercase tracking-wider font-semibold">31 - 60 Days</span>
                 <span className="text-lg font-bold text-blue-400 font-mono mt-1 block">
-                  ${stats.arAging.days31to60.toFixed(2)}
+                  KSh {stats.arAging.days31to60.toFixed(2)}
                 </span>
                 <span className="text-[10px] text-blue-400/80">Standard Insurer Adjudication</span>
               </div>
@@ -495,7 +495,7 @@ export default function BillingOfficerWorkbench() {
               <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-center">
                 <span className="text-[11px] text-slate-400 block uppercase tracking-wider font-semibold">61 - 90 Days</span>
                 <span className="text-lg font-bold text-amber-400 font-mono mt-1 block">
-                  ${stats.arAging.days61to90.toFixed(2)}
+                  KSh {stats.arAging.days61to90.toFixed(2)}
                 </span>
                 <span className="text-[10px] text-amber-400/80">Follow-Up Required</span>
               </div>
@@ -503,7 +503,7 @@ export default function BillingOfficerWorkbench() {
               <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-center">
                 <span className="text-[11px] text-slate-400 block uppercase tracking-wider font-semibold">90+ Days (At Risk)</span>
                 <span className="text-lg font-bold text-rose-400 font-mono mt-1 block">
-                  ${stats.arAging.over90Days.toFixed(2)}
+                  KSh {stats.arAging.over90Days.toFixed(2)}
                 </span>
                 <span className="text-[10px] text-rose-400/80">Appeal or Statement Dispatch</span>
               </div>
@@ -622,7 +622,7 @@ export default function BillingOfficerWorkbench() {
                         <td className="px-4 py-3.5">
                           <span className="text-white block font-medium">{enc.insurance?.payerName}</span>
                           <span className="text-[10px] text-slate-400">
-                            Copay: ${enc.insurance?.copayAmount || 0} • {enc.insurance?.coveragePercent}% Coverage
+                            Copay: KSh {enc.insurance?.copayAmount || 0} • {enc.insurance?.coveragePercent}% Coverage
                           </span>
                         </td>
                         <td className="px-4 py-3.5 text-right">
@@ -716,9 +716,9 @@ export default function BillingOfficerWorkbench() {
                           </div>
                         </td>
                         <td className="px-4 py-3.5 font-mono">
-                          <span className="text-white font-bold block">${clm.billedAmount.toFixed(2)}</span>
+                          <span className="text-white font-bold block">KSh {clm.billedAmount.toFixed(2)}</span>
                           <span className="text-[10px] text-emerald-400">
-                            Approved: ${clm.approvedAmount !== null ? clm.approvedAmount.toFixed(2) : 'Pending'}
+                            Approved: {clm.approvedAmount !== null ? `KSh ${clm.approvedAmount.toFixed(2)}` : 'Pending'}
                           </span>
                         </td>
                         <td className="px-4 py-3.5">
@@ -817,13 +817,13 @@ export default function BillingOfficerWorkbench() {
                           {new Date(inv.createdAt).toLocaleDateString()}
                         </td>
                         <td className="px-4 py-3.5 font-mono text-white font-bold">
-                          ${inv.totalAmount.toFixed(2)}
+                          KSh {inv.totalAmount.toFixed(2)}
                         </td>
                         <td className="px-4 py-3.5 font-mono text-emerald-400">
-                          ${inv.insuranceCovered.toFixed(2)}
+                          KSh {inv.insuranceCovered.toFixed(2)}
                         </td>
                         <td className="px-4 py-3.5 font-mono text-amber-400 font-bold">
-                          ${inv.patientDue.toFixed(2)}
+                          KSh {inv.patientDue.toFixed(2)}
                         </td>
                         <td className="px-4 py-3.5">
                           <Badge tone={handoffTone(inv.status)}>{handoffBadge(inv.status).label}</Badge>
@@ -959,7 +959,7 @@ export default function BillingOfficerWorkbench() {
                   <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
                     <span className="text-[10px] text-slate-400 uppercase font-semibold block">Copay Responsibility</span>
                     <span className="text-base font-bold text-white font-mono mt-1 block">
-                      ${eligResult.copayAmount?.toFixed(2)}
+                      KSh {eligResult.copayAmount?.toFixed(2)}
                     </span>
                   </div>
 
@@ -973,7 +973,7 @@ export default function BillingOfficerWorkbench() {
                   <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
                     <span className="text-[10px] text-slate-400 uppercase font-semibold block">Deductible Remaining</span>
                     <span className="text-base font-bold text-amber-400 font-mono mt-1 block">
-                      ${eligResult.deductibleRemaining?.toFixed(2)}
+                      KSh {eligResult.deductibleRemaining?.toFixed(2)}
                     </span>
                   </div>
 
@@ -1074,7 +1074,7 @@ export default function BillingOfficerWorkbench() {
                         <span className="text-[10px] text-slate-400 block">{item.serviceType} • Qty: {item.quantity}</span>
                       </div>
                       <span className="font-mono font-bold text-white text-sm">
-                        ${(item.quantity * item.unitPrice).toFixed(2)}
+                        KSh {(item.quantity * item.unitPrice).toFixed(2)}
                       </span>
                     </div>
                   ))}
@@ -1085,7 +1085,7 @@ export default function BillingOfficerWorkbench() {
               <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between">
                 <span className="text-xs text-slate-400">Total Superbill Charge</span>
                 <span className="text-lg font-bold text-amber-400 font-mono">
-                  ${formItems.reduce((acc, i) => acc + i.quantity * i.unitPrice, 0).toFixed(2)}
+                  KSh {formItems.reduce((acc, i) => acc + i.quantity * i.unitPrice, 0).toFixed(2)}
                 </span>
               </div>
 
@@ -1176,7 +1176,7 @@ export default function BillingOfficerWorkbench() {
                       <span className="font-mono text-amber-400 font-bold mr-2">{item.cptCode || 'SVC'}</span>
                       <span className="text-white font-medium">{item.description}</span>
                     </div>
-                    <span className="font-mono font-bold text-white">${item.totalPrice.toFixed(2)}</span>
+                    <span className="font-mono font-bold text-white">KSh {item.totalPrice.toFixed(2)}</span>
                   </div>
                 ))}
               </div>
@@ -1186,15 +1186,15 @@ export default function BillingOfficerWorkbench() {
             <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs font-mono">
               <div className="flex justify-between text-slate-400">
                 <span>Total Billed Amount:</span>
-                <span className="text-white">${selectedInvoiceForView.totalAmount.toFixed(2)}</span>
+                <span className="text-white">KSh {selectedInvoiceForView.totalAmount.toFixed(2)}</span>
               </div>
               <div className="flex justify-between text-emerald-400">
                 <span>Insurance Paid / Approved:</span>
-                <span>-${selectedInvoiceForView.insuranceCovered.toFixed(2)}</span>
+                <span>-KSh {selectedInvoiceForView.insuranceCovered.toFixed(2)}</span>
               </div>
               <div className="flex justify-between text-amber-400 font-bold text-sm pt-2 border-t border-slate-800">
                 <span>Patient Balance Due:</span>
-                <span>${selectedInvoiceForView.patientDue.toFixed(2)}</span>
+                <span>KSh {selectedInvoiceForView.patientDue.toFixed(2)}</span>
               </div>
             </div>
 
@@ -1234,7 +1234,7 @@ export default function BillingOfficerWorkbench() {
               <div className="p-3 rounded-xl bg-slate-950 font-mono">
                 <span className="text-slate-400 block">Claim: {selectedClaimForAdjudication.claimNumber}</span>
                 <span className="text-white block">Payer: {selectedClaimForAdjudication.payerName}</span>
-                <span className="text-amber-400 block">Billed: ${selectedClaimForAdjudication.billedAmount.toFixed(2)}</span>
+                <span className="text-amber-400 block">Billed: KSh {selectedClaimForAdjudication.billedAmount.toFixed(2)}</span>
               </div>
 
               <div>
@@ -1255,7 +1255,7 @@ export default function BillingOfficerWorkbench() {
               {adjudicateStatus === 'APPROVED' && (
                 <div>
                   <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                    Approved Amount (USD)
+                    Approved Amount (KSh)
                   </label>
                   <input
                     type="number"
