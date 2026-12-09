@@ -113,5 +113,7 @@ export interface ShellProps {
   onSignOut: () => void;
   mainId?: string;
   backgroundImage?: string;
+  backgroundImageClassName?: string;
+  backgroundOverlayClassName?: string;
   children: ReactNode;
 }

@@ -98,6 +98,8 @@ const Shell: React.FC<ShellProps> = ({
   onSignOut,
   mainId = 'station-main',
   backgroundImage,
+  backgroundImageClassName = 'brightness-110',
+  backgroundOverlayClassName = 'bg-slate-950/45',
   children,
 }) => {
   const navigate = useNavigate();
@@ -186,12 +188,12 @@ const Shell: React.FC<ShellProps> = ({
       {backgroundImage && (
         <>
           <div
-            className="fixed inset-0 bg-cover bg-center bg-no-repeat brightness-110 pointer-events-none z-0"
+            className={`fixed inset-0 bg-cover bg-center bg-no-repeat pointer-events-none z-0 ${backgroundImageClassName}`}
             style={{ backgroundImage: `url(${backgroundImage})` }}
             aria-hidden="true"
           />
           <div
-            className="fixed inset-0 bg-slate-950/45 pointer-events-none z-0"
+            className={`fixed inset-0 pointer-events-none z-0 ${backgroundOverlayClassName}`}
             aria-hidden="true"
           />
         </>
