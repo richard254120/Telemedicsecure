@@ -2097,12 +2097,32 @@ export default function DoctorDashboard() {
                         <div className="grid gap-3">
                           {entry.vitals.map((v: any) => (
                             <div key={v.id} className="p-3.5 rounded-xl bg-slate-800/70 border border-slate-700/60 space-y-2">
-                              <div className="flex items-center justify-between text-[11px] text-slate-400">
-                                <span>
-                                  Captured by: {v.capturedBy ? `${v.capturedBy.firstName} ${v.capturedBy.lastName}` : 'Clinical Nurse'}
-                                </span>
-                                <span className="font-mono">{new Date(v.sentToPatientAt || v.createdAt).toLocaleString()}</span>
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-semibold">
+                                    Signed by {v.nurseSignature?.nurseName ? `Nurse ${v.nurseSignature.nurseName}` : v.capturedBy ? `${v.capturedBy.firstName} ${v.capturedBy.lastName}` : 'Clinical Nurse'}
+                                    {v.nurseSignature?.licenseNo ? ` (${v.nurseSignature.licenseNo})` : ''}
+                                  </span>
+                                  {v.nurseSignature?.signatureHash && (
+                                    <span className="font-mono text-[10px] text-cyan-300">
+                                      Sig #{v.nurseSignature.signatureHash}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="font-mono">{new Date(v.nurseSignature?.signedAt || v.sentToPatientAt || v.createdAt).toLocaleString()}</span>
                               </div>
+                              {v.vitals?.symptoms && (
+                                <p className="text-xs text-slate-300 bg-slate-900/60 rounded-lg px-3 py-1.5 border border-slate-700/60">
+                                  <span className="text-slate-400 font-semibold">Patient Signs/Symptoms: </span>
+                                  {v.vitals.symptoms}
+                                </p>
+                              )}
+                              {v.nurseSignature?.clinicalNote && (
+                                <p className="text-xs text-emerald-300 bg-emerald-500/10 rounded-lg px-3 py-1.5 border border-emerald-500/20">
+                                  <span className="font-semibold">Nurse Verification Note: </span>
+                                  {v.nurseSignature.clinicalNote}
+                                </p>
+                              )}
                               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                                 <div className="p-2 rounded-lg bg-slate-900/70">
                                   <span className="text-[10px] text-slate-400 block">BP</span>

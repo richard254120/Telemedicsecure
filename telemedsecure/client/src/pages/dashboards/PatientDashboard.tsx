@@ -125,6 +125,16 @@ export default function PatientDashboard() {
 
   // Booking Form State
   const [doctorsList, setDoctorsList] = useState<any[]>([]);
+  const [nursesList, setNursesList] = useState<any[]>([]);
+  const [remoteNurseId, setRemoteNurseId] = useState('');
+  const [remoteBpSys, setRemoteBpSys] = useState('120');
+  const [remoteBpDia, setRemoteBpDia] = useState('80');
+  const [remoteHr, setRemoteHr] = useState('75');
+  const [remoteSpo2, setRemoteSpo2] = useState('98');
+  const [remoteTemp, setRemoteTemp] = useState('36.8');
+  const [remoteRespRate, setRemoteRespRate] = useState('16');
+  const [remoteSymptoms, setRemoteSymptoms] = useState('');
+  const [remoteSubmitBusy, setRemoteSubmitBusy] = useState(false);
   const [bookDoctorId, setBookDoctorId] = useState('');
   const [bookDate, setBookDate] = useState('');
   const [bookTime, setBookTime] = useState('10:00');
@@ -148,6 +158,7 @@ export default function PatientDashboard() {
   useEffect(() => {
     fetchPatientData();
     fetchDoctors();
+    fetchNurses();
     fetchCareAccess();
   }, [user]);
 
@@ -225,6 +236,54 @@ export default function PatientDashboard() {
     }
   };
 
+  const fetchNurses = async () => {
+    try {
+      const headers = getAuthHeaders();
+      const res = await fetch(`${API_BASE}/vital-signs/nurses`, { headers });
+      if (res.ok) {
+        const data = await res.json();
+        setNursesList(Array.isArray(data) ? data : []);
+      }
+    } catch (e) {
+      console.error('Failed to load nurses list', e);
+    }
+  };
+
+  const handleSubmitRemoteVitals = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!remoteNurseId) {
+      setActionMessage('Please choose a nurse to review and sign your signs & vitals.');
+      return;
+    }
+    setRemoteSubmitBusy(true);
+    try {
+      const data = await apiPost<{ message?: string }>(
+        getAuthHeaders,
+        '/vital-signs/patient-submit',
+        {
+          nurseId: remoteNurseId,
+          vitals: {
+            bpSystolic: Number(remoteBpSys),
+            bpDiastolic: Number(remoteBpDia),
+            heartRate: Number(remoteHr),
+            spO2: Number(remoteSpo2),
+            temp: Number(remoteTemp),
+            respRate: Number(remoteRespRate),
+            symptoms: remoteSymptoms.trim(),
+          },
+        },
+        'Failed to submit remote signs & vitals'
+      );
+      setActionMessage(data.message || 'Remote signs & vitals sent to your chosen nurse for professional signature.');
+      setRemoteSymptoms('');
+      fetchPatientData();
+    } catch (err) {
+      setActionMessage(errorMessage(err, 'Failed to submit remote signs & vitals'));
+    } finally {
+      setRemoteSubmitBusy(false);
+    }
+  };
+
   const fetchCareAccess = async () => {
     if (!user?.id) return;
     try {
@@ -243,7 +302,16 @@ export default function PatientDashboard() {
     }
   };
 
+  const signedVitals = useMemo(
+    () => myVitals.filter((v) => Boolean(v.signed || v.nurseSignature?.signed || v.sentToPatientAt)),
+    [myVitals]
+  );
+
   const handleShareVitalsWithDoctor = async () => {
+    if (signedVitals.length === 0) {
+      setActionMessage('Your vitals must be professionally signed by a nurse before sending them to a doctor.');
+      return;
+    }
     const targetDocId = vitalsDoctorId;
     if (!targetDocId) {
       setActionMessage('Please choose your preferred doctor first.');
@@ -1026,18 +1094,128 @@ export default function PatientDashboard() {
             <div>
               <h2 className="text-lg font-bold text-white flex items-center space-x-2">
                 <HeartPulse className="w-5 h-5 text-emerald-400" />
-                <span>Your Vital Signs & Preferred Doctor Sharing</span>
+                <span>Remote Signs, Vitals & Nurse Signature</span>
               </h2>
               <p className="text-xs text-slate-400">
-                View vital signs captured by your nurse, choose your preferred doctor to send them to, and issue the private key required for the doctor to unlock them.
+                Record your remote signs and vitals, choose a licensed nurse to review and sign them professionally, and then send your signed vitals to your preferred doctor.
               </p>
             </div>
 
-            {/* Choose Preferred Doctor & Send Vitals */}
+            {/* Step 1: Remote Patient Records Signs & Vitals and Chooses a Nurse */}
             <Panel
-              title="Send Vital Signs to Your Preferred Doctor"
+              title="1. Record Remote Signs & Vitals for Nurse Signature"
+              icon={HeartPulse}
+              description="Choose a verified nurse who will review and professionally sign your measurements before you send them to a doctor."
+            >
+              <form onSubmit={handleSubmitRemoteVitals} className="space-y-4">
+                <Field label="Choose Nurse to Sign Your Vitals" required>
+                  <select
+                    value={remoteNurseId}
+                    onChange={(e) => setRemoteNurseId(e.target.value)}
+                    required
+                    className={INPUT_CLASS}
+                  >
+                    <option value="">Select a nurse...</option>
+                    {nursesList.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        Nurse {n.firstName} {n.lastName}
+                        {n.specialty ? ` — ${n.specialty}` : ''}
+                        {n.medicalLicenseNo ? ` (${n.medicalLicenseNo})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                  <Field label="BP Systolic (mmHg)">
+                    <input
+                      type="number"
+                      required
+                      value={remoteBpSys}
+                      onChange={(e) => setRemoteBpSys(e.target.value)}
+                      className={`${INPUT_CLASS} font-mono`}
+                    />
+                  </Field>
+                  <Field label="BP Diastolic (mmHg)">
+                    <input
+                      type="number"
+                      required
+                      value={remoteBpDia}
+                      onChange={(e) => setRemoteBpDia(e.target.value)}
+                      className={`${INPUT_CLASS} font-mono`}
+                    />
+                  </Field>
+                  <Field label="Heart Rate (bpm)">
+                    <input
+                      type="number"
+                      required
+                      value={remoteHr}
+                      onChange={(e) => setRemoteHr(e.target.value)}
+                      className={`${INPUT_CLASS} font-mono`}
+                    />
+                  </Field>
+                  <Field label="SpO2 (%)">
+                    <input
+                      type="number"
+                      required
+                      value={remoteSpo2}
+                      onChange={(e) => setRemoteSpo2(e.target.value)}
+                      className={`${INPUT_CLASS} font-mono`}
+                    />
+                  </Field>
+                  <Field label="Temp (°C)">
+                    <input
+                      type="number"
+                      step="0.1"
+                      required
+                      value={remoteTemp}
+                      onChange={(e) => setRemoteTemp(e.target.value)}
+                      className={`${INPUT_CLASS} font-mono`}
+                    />
+                  </Field>
+                  <Field label="Resp. Rate (/min)">
+                    <input
+                      type="number"
+                      required
+                      value={remoteRespRate}
+                      onChange={(e) => setRemoteRespRate(e.target.value)}
+                      className={`${INPUT_CLASS} font-mono`}
+                    />
+                  </Field>
+                </div>
+
+                <Field label="Signs, Symptoms & Clinical Notes">
+                  <textarea
+                    rows={2}
+                    value={remoteSymptoms}
+                    onChange={(e) => setRemoteSymptoms(e.target.value)}
+                    placeholder="Describe any symptoms or signs (e.g., mild fever since morning, dry cough, dizziness)..."
+                    className={`${INPUT_CLASS} resize-y`}
+                  />
+                </Field>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    icon={Send}
+                    busy={remoteSubmitBusy}
+                    disabled={!remoteNurseId || remoteSubmitBusy}
+                  >
+                    Send Signs & Vitals to Chosen Nurse
+                  </Button>
+                  {nursesList.length === 0 && (
+                    <span className="text-xs text-amber-400">No active nurses found in directory yet.</span>
+                  )}
+                </div>
+              </form>
+            </Panel>
+
+            {/* Step 2: Choose Preferred Doctor & Send Nurse-Signed Vitals */}
+            <Panel
+              title="2. Send Nurse-Signed Vitals to Your Preferred Doctor"
               icon={Send}
-              description="Select the doctor who should receive your vital signs. They will only be able to view them after you give them the generated access key."
+              description="Once your chosen nurse professionally signs your vitals, select your doctor and generate the access key."
             >
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                 <Field label="Preferred Doctor" className="sm:col-span-2">
@@ -1076,13 +1254,15 @@ export default function PatientDashboard() {
                   icon={KeyRound}
                   onClick={handleShareVitalsWithDoctor}
                   busy={vitalsShareBusy}
-                  disabled={myVitals.length === 0 || !vitalsDoctorId}
+                  disabled={signedVitals.length === 0 || !vitalsDoctorId}
                 >
-                  Send Vitals & Generate Key
+                  Send Signed Vitals & Generate Key
                 </Button>
-                {myVitals.length === 0 && (
+                {signedVitals.length === 0 && (
                   <span className="text-xs text-amber-400">
-                    Waiting for your nurse to capture and send vital signs to your portal.
+                    {myVitals.length === 0
+                      ? 'Record your signs & vitals above and choose a nurse to sign them first.'
+                      : 'Awaiting professional nurse signature before you can send vitals to a doctor.'}
                   </span>
                 )}
               </div>
@@ -1129,36 +1309,68 @@ export default function PatientDashboard() {
               )}
             </Panel>
 
-            {/* Received Vital Signs */}
+            {/* Received / Submitted Vital Signs */}
             <Panel
-              title="Vital Signs Received from Nurse"
+              title="Your Vital Signs & Nurse Signature Status"
               icon={Activity}
-              description="AES-256-GCM encrypted vital sign measurements sent to your portal."
+              description="AES-256-GCM encrypted vital sign measurements. Only nurse-signed records can be sent to a doctor."
             >
               {myVitals.length === 0 ? (
                 <EmptyState
                   icon={HeartPulse}
-                  title="No vital signs received yet"
-                  description="Once a nurse captures your vital signs and sends them back to you, they will appear here."
+                  title="No vital signs recorded yet"
+                  description="Record your remote signs & vitals above and choose a nurse to sign them professionally."
                 />
               ) : (
                 <div className="grid gap-3">
-                  {myVitals.map((item) => (
-                    <div
-                      key={item.id}
-                      className="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-3"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <Badge tone="success">Received from Nurse</Badge>
-                          <span className="text-xs text-slate-300 font-semibold">
-                            {item.capturedBy ? `${item.capturedBy.firstName} ${item.capturedBy.lastName}` : 'Clinical Nurse'}
+                  {myVitals.map((item) => {
+                    const isSigned = Boolean(item.signed || item.nurseSignature?.signed || item.sentToPatientAt);
+                    const sig = item.nurseSignature;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`p-4 rounded-2xl border space-y-3 ${
+                          isSigned
+                            ? 'bg-slate-900/70 border-emerald-500/30'
+                            : 'bg-slate-900/70 border-amber-500/30'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge tone={isSigned ? 'success' : 'warning'}>
+                              {isSigned ? 'Professionally Signed by Nurse' : 'Pending Nurse Signature'}
+                            </Badge>
+                            <span className="text-xs text-slate-300 font-semibold">
+                              {sig?.nurseName
+                                ? `Nurse ${sig.nurseName}${sig.licenseNo ? ` (${sig.licenseNo})` : ''}`
+                                : item.capturedBy
+                                  ? `Nurse ${item.capturedBy.firstName} ${item.capturedBy.lastName}`
+                                  : item.vitals?.assignedNurseName || 'Assigned Nurse'}
+                            </span>
+                            {sig?.signatureHash && (
+                              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+                                Sig #{sig.signatureHash}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-slate-400 font-mono">
+                            {new Date(sig?.signedAt || item.sentToPatientAt || item.createdAt).toLocaleString()}
                           </span>
                         </div>
-                        <span className="text-[11px] text-slate-400 font-mono">
-                          {new Date(item.sentToPatientAt || item.createdAt).toLocaleString()}
-                        </span>
-                      </div>
+
+                        {item.vitals?.symptoms && (
+                          <div className="text-xs text-slate-300 bg-slate-800/50 border border-slate-700/50 rounded-xl px-3 py-2">
+                            <span className="text-slate-400 font-semibold">Reported Signs/Symptoms: </span>
+                            {item.vitals.symptoms}
+                          </div>
+                        )}
+
+                        {sig?.clinicalNote && (
+                          <div className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-2">
+                            <span className="font-semibold">Nurse Verification Note: </span>
+                            {sig.clinicalNote}
+                          </div>
+                        )}
 
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                         <div className="p-3 rounded-xl bg-slate-800/70 border border-slate-700/60">
@@ -1187,7 +1399,8 @@ export default function PatientDashboard() {
                         </div>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </Panel>
