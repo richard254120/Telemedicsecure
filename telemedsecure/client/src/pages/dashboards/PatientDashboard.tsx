@@ -141,7 +141,20 @@ export default function PatientDashboard() {
   const [bookReason, setBookReason] = useState('General Telehealth Consultation');
   const [bookSymptoms, setBookSymptoms] = useState('');
   const [bookNotes, setBookNotes] = useState('');
+  const [bookPayNow, setBookPayNow] = useState(true);
+  const [bookPaymentMethod, setBookPaymentMethod] = useState<'MPESA' | 'CREDIT_CARD' | 'HSA_FSA'>('MPESA');
+  const [bookPayAccount, setBookPayAccount] = useState('');
   const [bookingSubmitting, setBookingSubmitting] = useState(false);
+
+  const CONSULTATION_FEES_KSH: Record<string, number> = {
+    'General Telehealth Consultation': 1500,
+    'Cardiology Follow-Up': 2500,
+    'Prescription Refill Review': 1000,
+    'Dermatology Assessment': 2000,
+    'Mental Health & Behavioral Therapy': 2200,
+    'Urgent Care Symptom Evaluation': 2500,
+  };
+  const selectedConsultationFee = CONSULTATION_FEES_KSH[bookReason] ?? 1500;
 
   // Dynamically resolve attending physician name from active appointments or registered doctors
   const attendingDoctorName = useMemo(() => {
@@ -520,16 +533,27 @@ export default function PatientDashboard() {
           scheduledAt,
           reason: bookReason,
           symptoms: bookSymptoms,
-          notes: bookNotes
+          notes: bookNotes,
+          payment: {
+            payNow: bookPayNow,
+            method: bookPaymentMethod,
+            phoneOrAccount: bookPayAccount.trim() || undefined,
+          },
         })
       });
 
       const data = await res.json();
       if (res.ok) {
-        setActionMessage('Appointment successfully booked with your physician!');
+        const ref = data.invoice?.paymentReference;
+        setActionMessage(
+          bookPayNow && ref
+            ? `Appointment booked & Demo Payment of KSh ${selectedConsultationFee.toLocaleString('en-KE')} completed! Receipt Ref: ${ref}`
+            : `Appointment booked! An invoice of KSh ${selectedConsultationFee.toLocaleString('en-KE')} has been added to your Billing tab.`
+        );
         setShowBookModal(false);
         setBookSymptoms('');
         setBookNotes('');
+        setBookPayAccount('');
         fetchPatientData();
         setTimeout(() => setActionMessage(null), 5000);
       } else {
@@ -2384,12 +2408,90 @@ export default function PatientDashboard() {
                   Pre-Consultation Clinical Intake Notes (Encrypted)
                 </label>
                 <textarea
-                  rows={3}
+                  rows={2}
                   value={bookNotes}
                   onChange={e => setBookNotes(e.target.value)}
                   placeholder="Any current medications, known drug allergies, or clinical history for your doctor..."
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                 />
+              </div>
+
+              {/* Demo Consultation Payment Checkout */}
+              <div className="p-4 rounded-2xl bg-slate-950/90 border border-emerald-500/30 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <span className="text-[11px] font-bold text-emerald-300 uppercase tracking-wider block">
+                      Consultation Fee (Demo Checkout)
+                    </span>
+                    <span className="text-[11px] text-slate-400">{bookReason}</span>
+                  </div>
+                  <span className="text-lg font-black font-mono text-white">
+                    KSh {selectedConsultationFee.toLocaleString('en-KE')}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBookPayNow(true)}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
+                      bookPayNow
+                        ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300'
+                        : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Pay Now (Demo)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBookPayNow(false)}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
+                      !bookPayNow
+                        ? 'bg-amber-600/20 border-amber-500 text-amber-300'
+                        : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Pay Later (Invoice)
+                  </button>
+                </div>
+
+                {bookPayNow && (
+                  <div className="space-y-2.5 pt-1">
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        { id: 'MPESA', label: 'M-Pesa' },
+                        { id: 'CREDIT_CARD', label: 'Card' },
+                        { id: 'HSA_FSA', label: 'Insurance' },
+                      ].map(m => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setBookPaymentMethod(m.id as any)}
+                          className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition ${
+                            bookPaymentMethod === m.id
+                              ? 'bg-cyan-600/20 border-cyan-500 text-cyan-300'
+                              : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      value={bookPayAccount}
+                      onChange={e => setBookPayAccount(e.target.value)}
+                      placeholder={
+                        bookPaymentMethod === 'MPESA'
+                          ? 'M-Pesa Phone (e.g. 0712345678) — Demo'
+                          : bookPaymentMethod === 'CREDIT_CARD'
+                            ? 'Demo Card (e.g. 4242 •••• 4242)'
+                            : 'Insurance Policy / Member ID (Demo)'
+                      }
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center space-x-2 pt-2">
@@ -2406,7 +2508,13 @@ export default function PatientDashboard() {
                   className="w-2/3 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs transition shadow-lg shadow-emerald-600/30 flex items-center justify-center space-x-1.5"
                 >
                   <Calendar className="w-3.5 h-3.5" />
-                  <span>{bookingSubmitting ? 'Confirming Booking...' : 'Confirm Appointment'}</span>
+                  <span>
+                    {bookingSubmitting
+                      ? 'Processing...'
+                      : bookPayNow
+                        ? `Pay KSh ${selectedConsultationFee.toLocaleString('en-KE')} & Book`
+                        : 'Confirm Booking (Pay Later)'}
+                  </span>
                 </button>
               </div>
             </form>

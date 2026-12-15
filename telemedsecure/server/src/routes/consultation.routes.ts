@@ -186,7 +186,7 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
   try {
     const user = (req as any).user;
     const patientId = user.role === Role.PATIENT ? user.id : req.body.patientId;
-    const { doctorId, scheduledAt, reason, symptoms, notes } = req.body;
+    const { doctorId, scheduledAt, reason, symptoms, notes, payment } = req.body;
 
     if (!doctorId || !scheduledAt) {
       return res.status(400).json({ error: 'Doctor selection and scheduled appointment time are required' });
@@ -259,8 +259,70 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
       }
     });
 
+    // Consultation Fee Schedule (KSh)
+    const FEE_BY_REASON: Record<string, number> = {
+      'General Telehealth Consultation': 1500,
+      'Cardiology Follow-Up': 2500,
+      'Prescription Refill Review': 1000,
+      'Dermatology Assessment': 2000,
+      'Mental Health & Behavioral Therapy': 2200,
+      'Urgent Care Symptom Evaluation': 2500,
+    };
+    const visitReason = reason || 'General Telehealth Consultation';
+    const consultationFee = FEE_BY_REASON[visitReason] ?? 1500;
+    const payNow = Boolean(payment?.payNow);
+    const payMethod = String(payment?.method || 'MPESA').toUpperCase();
+    const demoTxRef = payNow
+      ? `${payMethod}-DEMO-${Date.now().toString(36).toUpperCase()}`
+      : null;
+    const invNumber = `INV-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
+
+    const invoice = await prisma.invoice.create({
+      data: {
+        invoiceNumber: invNumber,
+        patientId,
+        consultationId: consultation.id,
+        totalAmount: consultationFee,
+        insuranceCovered: 0,
+        patientDue: payNow ? 0 : consultationFee,
+        status: payNow ? 'PAID' : 'PENDING',
+        paymentMethod: payNow ? payMethod : null,
+        paymentReference: demoTxRef,
+        dueDate: new Date(scheduledAt),
+        paidAt: payNow ? new Date() : null,
+        notes: payNow
+          ? `Demo booking payment (${payMethod}${payment?.phoneOrAccount ? ` · ${payment.phoneOrAccount}` : ''}) for ${visitReason}`
+          : `Consultation fee for ${visitReason}`,
+        items: {
+          create: [
+            {
+              serviceType: 'CONSULTATION',
+              cptCode: '99213',
+              description: `${visitReason} — Telemedicine Consultation`,
+              quantity: 1,
+              unitPrice: consultationFee,
+              totalPrice: consultationFee,
+            },
+          ],
+        },
+        ...(payNow
+          ? {
+              payments: {
+                create: {
+                  amount: consultationFee,
+                  method: payMethod,
+                  transactionRef: demoTxRef!,
+                  payerEmail: user.email || null,
+                  status: 'COMPLETED',
+                },
+              },
+            }
+          : {}),
+      },
+    });
+
     await createChainedAuditEvent({
-      action: 'BOOK_CONSULTATION',
+      action: payNow ? 'BOOK_CONSULTATION_AND_PAY_DEMO' : 'BOOK_CONSULTATION',
       resource: `Consultation:${consultation.id}`,
       userId: user.id,
       ipAddress: req.ip || 'unknown'
@@ -272,12 +334,12 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
       userId: doctorId,
       type: NotificationType.BOOKING_CREATED,
       title: 'New consultation request',
-      body: `${user.firstName} ${user.lastName} requested a consultation for ${when}.`,
+      body: `${user.firstName} ${user.lastName} requested a consultation for ${when}${payNow ? ` (Paid KSh ${consultationFee.toLocaleString('en-KE')} via ${payMethod})` : ''}.`,
       link: `/doctor?tab=schedule&consultationId=${consultation.id}`,
       consultationId: consultation.id
     });
 
-    res.status(201).json(consultation);
+    res.status(201).json({ ...consultation, invoice });
     broadcastAdminOps('booking.created', { consultationId: consultation.id });
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to book consultation', details: err.message });
