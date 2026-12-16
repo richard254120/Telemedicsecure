@@ -37,7 +37,11 @@ import {
   Ban,
   Flame,
   HeartPulse,
-  Activity
+  Activity,
+  MapPin,
+  Building2,
+  Phone,
+  Search
 } from 'lucide-react';
 import { PrescriptionDocumentModal } from '../../components/PrescriptionDocumentModal';
 import { PrescriptionAuditTrail } from '../../components/PrescriptionAuditTrail';
@@ -146,6 +150,15 @@ export default function PatientDashboard() {
   const [bookPayAccount, setBookPayAccount] = useState('');
   const [bookingSubmitting, setBookingSubmitting] = useState(false);
 
+  // Nearby Chemist / Hospital Pickup State
+  const [nearbyPharmacies, setNearbyPharmacies] = useState<any[]>([]);
+  const [pharmacyAreas, setPharmacyAreas] = useState<string[]>([]);
+  const [pickupArea, setPickupArea] = useState('all');
+  const [pickupTypeFilter, setPickupTypeFilter] = useState<'ALL' | 'CHEMIST' | 'HOSPITAL'>('ALL');
+  const [pickupSearch, setPickupSearch] = useState('');
+  const [activePickupRxId, setActivePickupRxId] = useState<string>('');
+  const [pickupAssignBusy, setPickupAssignBusy] = useState<string | null>(null);
+
   const CONSULTATION_FEES_KSH: Record<string, number> = {
     'General Telehealth Consultation': 1500,
     'Cardiology Follow-Up': 2500,
@@ -173,6 +186,7 @@ export default function PatientDashboard() {
     fetchDoctors();
     fetchNurses();
     fetchCareAccess();
+    fetchNearbyPharmacies();
   }, [user]);
 
   // Real-time background WebSocket listener for Patient <-> Doctor <-> Nurse communication
@@ -248,6 +262,70 @@ export default function PatientDashboard() {
       console.error('Failed to load doctors list', e);
     }
   };
+
+  const fetchNearbyPharmacies = async () => {
+    try {
+      const headers = getAuthHeaders();
+      const res = await fetch(`${API_BASE}/prescriptions/nearby-pharmacies`, { headers });
+      if (res.ok) {
+        const data = await res.json();
+        setNearbyPharmacies(Array.isArray(data.facilities) ? data.facilities : []);
+        setPharmacyAreas(Array.isArray(data.areas) ? data.areas : []);
+      }
+    } catch (e) {
+      console.error('Failed to load nearby chemists/hospitals', e);
+    }
+  };
+
+  const parsePickupInfo = (statusReason?: string | null) => {
+    if (!statusReason || !statusReason.startsWith('PICKUP_JSON:')) return null;
+    try {
+      return JSON.parse(statusReason.slice('PICKUP_JSON:'.length));
+    } catch {
+      return null;
+    }
+  };
+
+  const handleSelectPickupFacility = async (facilityId: string, prescriptionId?: string) => {
+    const targetRxId =
+      prescriptionId ||
+      activePickupRxId ||
+      prescriptions.find((r) => r.status === 'ISSUED')?.id ||
+      '';
+    if (!targetRxId) {
+      setActionMessage('You do not have an active ISSUED prescription to assign a pickup chemist/hospital.');
+      return;
+    }
+    setPickupAssignBusy(facilityId);
+    try {
+      const data = await apiPost<{ message?: string; prescription?: any }>(
+        getAuthHeaders,
+        `/prescriptions/${targetRxId}/pickup-location`,
+        { facilityId, area: pickupArea !== 'all' ? pickupArea : undefined },
+        'Failed to assign pickup chemist/hospital'
+      );
+      setActionMessage(data.message || 'Pickup chemist/hospital confirmed.');
+      setActivePickupRxId('');
+      fetchPatientData();
+    } catch (err) {
+      setActionMessage(errorMessage(err, 'Failed to assign pickup chemist/hospital'));
+    } finally {
+      setPickupAssignBusy(null);
+    }
+  };
+
+  const filteredPharmacies = useMemo(() => {
+    return nearbyPharmacies.filter((f) => {
+      if (pickupTypeFilter !== 'ALL' && f.type !== pickupTypeFilter) return false;
+      if (pickupArea !== 'all' && f.area !== pickupArea) return false;
+      if (pickupSearch.trim()) {
+        const q = pickupSearch.trim().toLowerCase();
+        const hay = `${f.name} ${f.area} ${f.county} ${f.address}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [nearbyPharmacies, pickupTypeFilter, pickupArea, pickupSearch]);
 
   const fetchNurses = async () => {
     try {
@@ -1525,11 +1603,11 @@ export default function PatientDashboard() {
 
         {/* Tab 3: Prescriptions */}
         {activeTab === 'prescriptions' && (
-          <div className="space-y-4">
+          <div className="space-y-6">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-bold text-white flex items-center space-x-2">
                 <Pill className="w-5 h-5 text-cyan-400" />
-                <span>Ed25519 Digitally Signed Prescriptions</span>
+                <span>Ed25519 Digitally Signed Prescriptions & Nearby Pickup</span>
               </h2>
               <button
                 onClick={() => navigate('/prescriptions/verify')}
@@ -1539,6 +1617,136 @@ export default function PatientDashboard() {
                 <ExternalLink className="w-3.5 h-3.5" />
               </button>
             </div>
+
+            {/* Nearby Chemists & Hospitals Directory */}
+            <Panel
+              title="Nearby Chemists & Hospitals for Prescription Pickup"
+              icon={MapPin}
+              description="Choose your area to view accredited chemists and hospital pharmacies near you where you can pick up your signed prescriptions."
+            >
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <Field label="Your Area / Town">
+                    <select
+                      value={pickupArea}
+                      onChange={(e) => setPickupArea(e.target.value)}
+                      className={INPUT_CLASS}
+                    >
+                      <option value="all">All Areas</option>
+                      {pharmacyAreas.map((area) => (
+                        <option key={area} value={area}>
+                          {area}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Facility Type">
+                    <select
+                      value={pickupTypeFilter}
+                      onChange={(e) => setPickupTypeFilter(e.target.value as 'ALL' | 'CHEMIST' | 'HOSPITAL')}
+                      className={INPUT_CLASS}
+                    >
+                      <option value="ALL">All Chemists & Hospitals</option>
+                      <option value="CHEMIST">Chemists Only</option>
+                      <option value="HOSPITAL">Hospitals Only</option>
+                    </select>
+                  </Field>
+                  <Field label="Search Name or Street">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={pickupSearch}
+                        onChange={(e) => setPickupSearch(e.target.value)}
+                        placeholder="e.g. Goodlife, Kilimani, Aga Khan..."
+                        className={`${INPUT_CLASS} pl-8`}
+                      />
+                    </div>
+                  </Field>
+                </div>
+
+                {prescriptions.some((r) => r.status === 'ISSUED') && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 bg-slate-900/70 border border-slate-700/70 rounded-xl px-3.5 py-2.5">
+                    <span className="font-semibold text-cyan-300">Assigning pickup for:</span>
+                    <select
+                      value={activePickupRxId || prescriptions.find((r) => r.status === 'ISSUED')?.id || ''}
+                      onChange={(e) => setActivePickupRxId(e.target.value)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-white text-xs font-mono"
+                    >
+                      {prescriptions
+                        .filter((r) => r.status === 'ISSUED')
+                        .map((r) => (
+                          <option key={r.id} value={r.id}>
+                            RX #{r.id.substring(0, 8)} — {r.items?.[0]?.medication || 'Prescription'}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-96 overflow-y-auto pr-1">
+                  {filteredPharmacies.map((facility) => {
+                    const hasIssuedRx = prescriptions.some((r) => r.status === 'ISSUED');
+                    return (
+                      <div
+                        key={facility.id}
+                        className="p-4 rounded-2xl bg-slate-900/80 border border-slate-700/80 hover:border-cyan-500/40 transition flex flex-col justify-between gap-3"
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Building2 className={`w-4 h-4 shrink-0 ${facility.type === 'HOSPITAL' ? 'text-emerald-400' : 'text-cyan-400'}`} />
+                              <span className="text-xs font-bold text-white truncate">{facility.name}</span>
+                            </div>
+                            <Badge tone={facility.type === 'HOSPITAL' ? 'success' : 'info'}>
+                              {facility.type}
+                            </Badge>
+                          </div>
+
+                          <p className="text-[11px] text-slate-300 flex items-center gap-1.5">
+                            <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span>{facility.area} ({facility.county}) • {facility.address}</span>
+                          </p>
+                          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
+                            <span className="flex items-center gap-1">
+                              <Clock className="w-3 h-3 text-emerald-400" />
+                              {facility.hours}
+                            </span>
+                            <span className="flex items-center gap-1 font-mono">
+                              <Phone className="w-3 h-3 text-cyan-400" />
+                              {facility.phone}
+                            </span>
+                            <span className="font-mono text-amber-300">~{facility.distanceKm} km away</span>
+                          </div>
+                          <div className="flex flex-wrap gap-1 pt-1">
+                            {facility.services?.map((svc: string) => (
+                              <span
+                                key={svc}
+                                className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300"
+                              >
+                                {svc}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="pt-1 flex justify-end">
+                          <Button
+                            variant="primary"
+                            icon={CheckCircle2}
+                            busy={pickupAssignBusy === facility.id}
+                            disabled={!hasIssuedRx || pickupAssignBusy !== null}
+                            onClick={() => handleSelectPickupFacility(facility.id)}
+                          >
+                            {hasIssuedRx ? 'Select for Pickup' : 'No Active Rx'}
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </Panel>
 
             {prescriptions.length === 0 ? (
               <div className="bg-slate-800/60 border border-slate-700/60 rounded-3xl p-8 text-center space-y-3">
@@ -1587,6 +1795,47 @@ export default function PatientDashboard() {
                           Issued by Pharmacist: {rx.statusReason || 'Dispensed by pharmacy'} • {new Date(rx.updatedAt).toLocaleString()}
                         </p>
                       )}
+
+                      {rx.status === 'ISSUED' && (() => {
+                        const pickup = parsePickupInfo(rx.statusReason);
+                        return pickup ? (
+                          <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
+                                <span className="text-xs font-bold text-emerald-300">
+                                  Pickup Confirmed: {pickup.name} ({pickup.type})
+                                </span>
+                              </div>
+                              <span className="text-xs font-mono font-black px-2.5 py-0.5 rounded-lg bg-emerald-600/30 border border-emerald-400/40 text-white">
+                                Code: {pickup.pickupCode}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-300">
+                              {pickup.area} — {pickup.address} • {pickup.hours} • {pickup.phone}
+                            </p>
+                            <p className="text-[10px] text-emerald-200/80">
+                              Present your Pickup Code ({pickup.pickupCode}) and QR Prescription at the pharmacy counter.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] text-amber-300">
+                              No pickup chemist or hospital selected yet. Choose one from the directory above.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActivePickupRxId(rx.id);
+                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                              }}
+                              className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold transition"
+                            >
+                              Choose Chemist / Hospital
+                            </button>
+                          </div>
+                        );
+                      })()}
 
                       {/* Prescription Fulfillment Pipeline Stepper */}
                       <div className="pt-2 border-t border-slate-700/60 max-w-md">
