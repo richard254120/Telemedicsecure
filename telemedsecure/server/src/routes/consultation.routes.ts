@@ -186,7 +186,7 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
   try {
     const user = (req as any).user;
     const patientId = user.role === Role.PATIENT ? user.id : req.body.patientId;
-    const { doctorId, scheduledAt, reason, symptoms, notes, payment } = req.body;
+    const { doctorId, scheduledAt, reason, symptoms, notes, payment, patientCounty, patientArea } = req.body;
 
     if (!doctorId || !scheduledAt) {
       return res.status(400).json({ error: 'Doctor selection and scheduled appointment time are required' });
@@ -225,6 +225,8 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
       reason: reason || 'General Telehealth Consultation',
       symptoms: symptoms || 'Routine follow-up',
       notes: notes || '',
+      patientCounty: typeof patientCounty === 'string' ? patientCounty.trim() : '',
+      patientArea: typeof patientArea === 'string' ? patientArea.trim() : '',
       bookedAt: new Date().toISOString()
     });
 

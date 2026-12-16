@@ -152,12 +152,16 @@ export default function PatientDashboard() {
 
   // Nearby Chemist / Hospital Pickup State
   const [nearbyPharmacies, setNearbyPharmacies] = useState<any[]>([]);
+  const [pharmacyCounties, setPharmacyCounties] = useState<string[]>([]);
   const [pharmacyAreas, setPharmacyAreas] = useState<string[]>([]);
+  const [pickupCounty, setPickupCounty] = useState('all');
   const [pickupArea, setPickupArea] = useState('all');
   const [pickupTypeFilter, setPickupTypeFilter] = useState<'ALL' | 'CHEMIST' | 'HOSPITAL'>('ALL');
   const [pickupSearch, setPickupSearch] = useState('');
   const [activePickupRxId, setActivePickupRxId] = useState<string>('');
   const [pickupAssignBusy, setPickupAssignBusy] = useState<string | null>(null);
+  const [bookCounty, setBookCounty] = useState('Nairobi');
+  const [bookArea, setBookArea] = useState('');
 
   const CONSULTATION_FEES_KSH: Record<string, number> = {
     'General Telehealth Consultation': 1500,
@@ -270,6 +274,7 @@ export default function PatientDashboard() {
       if (res.ok) {
         const data = await res.json();
         setNearbyPharmacies(Array.isArray(data.facilities) ? data.facilities : []);
+        setPharmacyCounties(Array.isArray(data.counties) ? data.counties : []);
         setPharmacyAreas(Array.isArray(data.areas) ? data.areas : []);
       }
     } catch (e) {
@@ -317,6 +322,7 @@ export default function PatientDashboard() {
   const filteredPharmacies = useMemo(() => {
     return nearbyPharmacies.filter((f) => {
       if (pickupTypeFilter !== 'ALL' && f.type !== pickupTypeFilter) return false;
+      if (pickupCounty !== 'all' && f.county !== pickupCounty) return false;
       if (pickupArea !== 'all' && f.area !== pickupArea) return false;
       if (pickupSearch.trim()) {
         const q = pickupSearch.trim().toLowerCase();
@@ -325,7 +331,7 @@ export default function PatientDashboard() {
       }
       return true;
     });
-  }, [nearbyPharmacies, pickupTypeFilter, pickupArea, pickupSearch]);
+  }, [nearbyPharmacies, pickupTypeFilter, pickupCounty, pickupArea, pickupSearch]);
 
   const fetchNurses = async () => {
     try {
@@ -612,6 +618,8 @@ export default function PatientDashboard() {
           reason: bookReason,
           symptoms: bookSymptoms,
           notes: bookNotes,
+          patientCounty: bookCounty,
+          patientArea: bookArea.trim(),
           payment: {
             payNow: bookPayNow,
             method: bookPaymentMethod,
@@ -1625,7 +1633,24 @@ export default function PatientDashboard() {
               description="Choose your area to view accredited chemists and hospital pharmacies near you where you can pick up your signed prescriptions."
             >
               <div className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <Field label="County (All 47)">
+                    <select
+                      value={pickupCounty}
+                      onChange={(e) => {
+                        setPickupCounty(e.target.value);
+                        setPickupArea('all');
+                      }}
+                      className={INPUT_CLASS}
+                    >
+                      <option value="all">All 47 Counties</option>
+                      {pharmacyCounties.map((county) => (
+                        <option key={county} value={county}>
+                          {county}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
                   <Field label="Your Area / Town">
                     <select
                       value={pickupArea}
@@ -1633,7 +1658,10 @@ export default function PatientDashboard() {
                       className={INPUT_CLASS}
                     >
                       <option value="all">All Areas</option>
-                      {pharmacyAreas.map((area) => (
+                      {(pickupCounty === 'all'
+                        ? pharmacyAreas
+                        : Array.from(new Set(nearbyPharmacies.filter(p => p.county === pickupCounty).map(p => p.area)))
+                      ).map((area) => (
                         <option key={area} value={area}>
                           {area}
                         </option>
@@ -2614,6 +2642,37 @@ export default function PatientDashboard() {
                     onChange={e => setBookTime(e.target.value)}
                     required
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              {/* Patient County & Area */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
+                    Your County (Kenya) *
+                  </label>
+                  <select
+                    value={bookCounty}
+                    onChange={e => setBookCounty(e.target.value)}
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs font-semibold focus:outline-none focus:border-emerald-500"
+                  >
+                    {(pharmacyCounties.length > 0 ? pharmacyCounties : ['Nairobi', 'Mombasa', 'Kisumu', 'Nakuru', 'Kiambu', 'Uasin Gishu']).map(c => (
+                      <option key={c} value={c}>{c} County</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
+                    Your Area / Estate / Town
+                  </label>
+                  <input
+                    type="text"
+                    value={bookArea}
+                    onChange={e => setBookArea(e.target.value)}
+                    placeholder="e.g. Kilimani, Nyali, Milimani"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
               </div>

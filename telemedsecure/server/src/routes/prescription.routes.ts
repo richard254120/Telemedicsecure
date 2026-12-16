@@ -9,9 +9,11 @@ import {
   canonicalJson,
   generateDoctorEd25519Keys,
   decryptDoctorPrivateKey,
+  decryptDataEnvelope,
   signPrescriptionCanonical,
   verifyPrescriptionCanonical
 } from '../utils/crypto';
+import { KENYA_COUNTIES, KENYA_FACILITIES, type PharmacyFacility } from '../data/kenyaFacilities';
 import { createChainedAuditEvent } from '../services/audit.service';
 import { rulesEngine } from '../services/rulesEngine.service';
 import { notify } from '../services/notification.service';
@@ -359,200 +361,41 @@ router.get('/:id/verify', optionalAuth, async (req: Request, res: Response) => {
 router.use(requireAuth);
 
 // ==========================================
-// 1B. NEARBY CHEMISTS & HOSPITALS DIRECTORY
+// 1B. NEARBY CHEMISTS & HOSPITALS DIRECTORY (ALL 47 KENYA COUNTIES)
 // ==========================================
-export interface PharmacyFacility {
-  id: string;
-  name: string;
-  type: 'CHEMIST' | 'HOSPITAL';
-  area: string;
-  county: string;
-  address: string;
-  distanceKm: number;
-  hours: string;
-  phone: string;
-  services: string[];
-}
-
-export const NEARBY_PHARMACIES: PharmacyFacility[] = [
-  {
-    id: 'pharm-goodlife-cbd',
-    name: 'Goodlife Pharmacy — Kimathi Street',
-    type: 'CHEMIST',
-    area: 'Nairobi CBD',
-    county: 'Nairobi',
-    address: 'Kimathi House, Ground Floor, Kimathi St',
-    distanceKm: 0.8,
-    hours: 'Open 24 Hours',
-    phone: '+254 709 988 001',
-    services: ['Ed25519 QR Verification', 'Same-Day Pickup', 'Pharmacist Counseling'],
-  },
-  {
-    id: 'hosp-nairobi-outpatient',
-    name: 'The Nairobi Hospital — Outpatient Pharmacy',
-    type: 'HOSPITAL',
-    area: 'Kilimani',
-    county: 'Nairobi',
-    address: 'Argwings Kodhek Rd, Upper Hill / Kilimani',
-    distanceKm: 2.1,
-    hours: 'Open 24 Hours',
-    phone: '+254 703 082 000',
-    services: ['Hospital Formulary', 'EPCS Controlled Meds', '24/7 Dispensing'],
-  },
-  {
-    id: 'hosp-agakhan-westlands',
-    name: 'Aga Khan University Hospital — Main Pharmacy',
-    type: 'HOSPITAL',
-    area: 'Westlands',
-    county: 'Nairobi',
-    address: '3rd Parklands Ave, Limuru Rd',
-    distanceKm: 3.4,
-    hours: 'Open 24 Hours',
-    phone: '+254 711 092 000',
-    services: ['Specialist Oncology & Cardiac Meds', 'Ed25519 QR Verification', 'Insurance Direct Billing'],
-  },
-  {
-    id: 'pharm-haltons-westlands',
-    name: 'Haltons Pharmacy — Sarit Centre',
-    type: 'CHEMIST',
-    area: 'Westlands',
-    county: 'Nairobi',
-    address: 'Sarit Centre, Lower Ground Floor, Karuna Rd',
-    distanceKm: 3.1,
-    hours: '8:00 AM – 10:00 PM',
-    phone: '+254 722 415 800',
-    services: ['Express Pickup Counter', 'Cold-Chain Storage', 'Ed25519 QR Verification'],
-  },
-  {
-    id: 'pharm-medipharm-kilimani',
-    name: 'Medipharm Chemist — Yaya Centre',
-    type: 'CHEMIST',
-    area: 'Kilimani',
-    county: 'Nairobi',
-    address: 'Yaya Centre, Argwings Kodhek Rd',
-    distanceKm: 2.4,
-    hours: '7:30 AM – 10:30 PM',
-    phone: '+254 733 612 940',
-    services: ['Same-Day Pickup', 'Refill Reminders', 'NHIF / SHA Support'],
-  },
-  {
-    id: 'pharm-careplus-kasarani',
-    name: 'CarePlus Chemist — Thika Road Mall',
-    type: 'CHEMIST',
-    area: 'Kasarani',
-    county: 'Nairobi',
-    address: 'TRM Drive, Off Thika Superhighway',
-    distanceKm: 4.7,
-    hours: '8:00 AM – 10:00 PM',
-    phone: '+254 718 540 210',
-    services: ['Drive-Up Pickup', 'Ed25519 QR Verification', 'M-Pesa Paybill'],
-  },
-  {
-    id: 'hosp-knh-pharmacy',
-    name: 'Kenyatta National Hospital — Central Pharmacy',
-    type: 'HOSPITAL',
-    area: 'Upper Hill',
-    county: 'Nairobi',
-    address: 'Hospital Rd, Upper Hill',
-    distanceKm: 2.9,
-    hours: 'Open 24 Hours',
-    phone: '+254 20 272 6300',
-    services: ['Full Hospital Formulary', 'SHA / NHIF Accredited', '24/7 Emergency Dispensing'],
-  },
-  {
-    id: 'hosp-mombasa-hospital',
-    name: 'The Mombasa Hospital — Dispensing Pharmacy',
-    type: 'HOSPITAL',
-    area: 'Mombasa',
-    county: 'Mombasa',
-    address: 'Mama Ngina Dr, Kizingo',
-    distanceKm: 1.6,
-    hours: 'Open 24 Hours',
-    phone: '+254 41 231 2191',
-    services: ['24/7 Hospital Dispensing', 'Ed25519 QR Verification', 'Insurance Billing'],
-  },
-  {
-    id: 'pharm-coast-nyali',
-    name: 'Goodlife Pharmacy — Nyali Centre',
-    type: 'CHEMIST',
-    area: 'Mombasa',
-    county: 'Mombasa',
-    address: 'Links Rd, Nyali',
-    distanceKm: 2.8,
-    hours: '8:00 AM – 10:00 PM',
-    phone: '+254 709 988 045',
-    services: ['Express Counter Pickup', 'Pharmacist Counseling', 'Cold-Chain Meds'],
-  },
-  {
-    id: 'hosp-avenue-kisumu',
-    name: 'Avenue Hospital Kisumu — Outpatient Pharmacy',
-    type: 'HOSPITAL',
-    area: 'Kisumu',
-    county: 'Kisumu',
-    address: 'Jomo Kenyatta Highway, Kibuye',
-    distanceKm: 1.9,
-    hours: 'Open 24 Hours',
-    phone: '+254 711 060 000',
-    services: ['Hospital Formulary', 'Ed25519 QR Verification', '24/7 Pickup'],
-  },
-  {
-    id: 'pharm-lakeview-kisumu',
-    name: 'Lakeview Chemist — Mega City',
-    type: 'CHEMIST',
-    area: 'Kisumu',
-    county: 'Kisumu',
-    address: 'Mega City Mall, Nairobi Rd',
-    distanceKm: 2.5,
-    hours: '8:00 AM – 9:30 PM',
-    phone: '+254 720 884 112',
-    services: ['Same-Day Pickup', 'Pediatric Formulations', 'M-Pesa Paybill'],
-  },
-  {
-    id: 'hosp-war-memorial-nakuru',
-    name: 'Nakuru War Memorial Hospital — Pharmacy',
-    type: 'HOSPITAL',
-    area: 'Nakuru',
-    county: 'Nakuru',
-    address: 'Kenyatta Ave, Nakuru Town',
-    distanceKm: 1.4,
-    hours: 'Open 24 Hours',
-    phone: '+254 51 221 1990',
-    services: ['Hospital Dispensing', 'Ed25519 QR Verification', '24/7 Pickup'],
-  },
-  {
-    id: 'hosp-mediheal-eldoret',
-    name: 'Mediheal Hospital — Eldoret Pharmacy',
-    type: 'HOSPITAL',
-    area: 'Eldoret',
-    county: 'Uasin Gishu',
-    address: 'Nandi Rd, Eldoret',
-    distanceKm: 1.7,
-    hours: 'Open 24 Hours',
-    phone: '+254 723 999 000',
-    services: ['Specialist Dispensing', 'Ed25519 QR Verification', '24/7 Counter'],
-  },
-  {
-    id: 'pharm-thika-town',
-    name: 'Thika Central Chemist — Ananas Mall',
-    type: 'CHEMIST',
-    area: 'Thika',
-    county: 'Kiambu',
-    address: 'Garissa Rd, Makongeni',
-    distanceKm: 1.5,
-    hours: '8:00 AM – 10:00 PM',
-    phone: '+254 724 301 992',
-    services: ['Same-Day Pickup', 'Ed25519 QR Verification', 'Pharmacist Review'],
-  },
-];
+const buildPickupPayload = (
+  facility: PharmacyFacility,
+  opts?: { area?: string; assignedByDoctor?: boolean; assignedByName?: string }
+) => {
+  const pickupCode = `PKP-${Math.floor(1000 + Math.random() * 9000)}`;
+  return {
+    facilityId: facility.id,
+    name: facility.name,
+    type: facility.type,
+    area: opts?.area || facility.area,
+    county: facility.county,
+    address: facility.address,
+    hours: facility.hours,
+    phone: facility.phone,
+    pickupCode,
+    assignedByDoctor: Boolean(opts?.assignedByDoctor),
+    assignedByName: opts?.assignedByName || undefined,
+    selectedAt: new Date().toISOString(),
+  };
+};
 
 router.get('/nearby-pharmacies', async (req: Request, res: Response) => {
   try {
+    const county = String(req.query.county || '').trim().toLowerCase();
     const area = String(req.query.area || '').trim().toLowerCase();
     const type = String(req.query.type || '').trim().toUpperCase();
     const q = String(req.query.q || '').trim().toLowerCase();
 
-    const filtered = NEARBY_PHARMACIES.filter(f => {
+    const filtered = KENYA_FACILITIES.filter(f => {
       if (type && type !== 'ALL' && f.type !== type) return false;
+      if (county && county !== 'all' && f.county.toLowerCase() !== county) {
+        return false;
+      }
       if (area && area !== 'all' && !f.area.toLowerCase().includes(area) && !f.county.toLowerCase().includes(area)) {
         return false;
       }
@@ -563,10 +406,65 @@ router.get('/nearby-pharmacies', async (req: Request, res: Response) => {
       return true;
     }).sort((a, b) => a.distanceKm - b.distanceKm);
 
-    const areas = Array.from(new Set(NEARBY_PHARMACIES.map(p => p.area)));
-    res.json({ facilities: filtered, areas });
+    const areas = Array.from(new Set(KENYA_FACILITIES.map(p => p.area)));
+    res.json({ facilities: filtered, counties: KENYA_COUNTIES, areas });
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to load nearby chemists and hospitals', details: err.message });
+  }
+});
+
+// Resolve patient's latest recorded County & Area from encrypted booking intake
+router.get('/patient-location/:patientId', requireRole([Role.DOCTOR, Role.NURSE, Role.ADMIN, Role.PATIENT]), async (req: Request, res: Response) => {
+  try {
+    const targetPatientId = String(req.params.patientId);
+    const consultations = await prisma.consultation.findMany({
+      where: { patientId: targetPatientId, encryptedNotes: { not: null } },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+      select: {
+        id: true,
+        encryptedNotes: true,
+        notesIv: true,
+        notesAuthTag: true,
+        encryptedDek: true,
+        dekIv: true,
+        dekAuthTag: true,
+        createdAt: true,
+      },
+    });
+
+    let county = '';
+    let area = '';
+    for (const c of consultations) {
+      if (!c.encryptedNotes || !c.notesIv || !c.notesAuthTag || !c.encryptedDek || !c.dekIv || !c.dekAuthTag) continue;
+      try {
+        const plain = decryptDataEnvelope(
+          c.encryptedNotes,
+          c.notesIv,
+          c.notesAuthTag,
+          c.encryptedDek,
+          c.dekIv,
+          c.dekAuthTag
+        );
+        const parsed = JSON.parse(plain);
+        if (parsed.patientCounty || parsed.patientArea) {
+          county = parsed.patientCounty || '';
+          area = parsed.patientArea || '';
+          break;
+        }
+      } catch {
+        // Skip unreadable note
+      }
+    }
+
+    res.json({
+      patientId: targetPatientId,
+      county: county || null,
+      area: area || null,
+      locationLabel: county ? (area ? `${county} County — ${area}` : `${county} County`) : null,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to resolve patient location', details: err.message });
   }
 });
 
@@ -911,7 +809,7 @@ router.get('/:id', async (req: Request, res: Response) => {
 // ==========================================
 router.post('/', requireRole([Role.DOCTOR]), async (req: Request, res: Response) => {
   try {
-    const { consultationId, patientId, items, password } = req.body;
+    const { consultationId, patientId, items, password, pickupFacilityId } = req.body;
     const doctorUser = (req as any).user;
 
     if (!password) {
@@ -997,12 +895,23 @@ router.post('/', requireRole([Role.DOCTOR]), async (req: Request, res: Response)
       resolvedConsultationId = consultation.id;
     }
 
+    const assignedFacility = pickupFacilityId
+      ? KENYA_FACILITIES.find(f => f.id === String(pickupFacilityId))
+      : undefined;
+    const assignedPickup = assignedFacility
+      ? buildPickupPayload(assignedFacility, {
+          assignedByDoctor: true,
+          assignedByName: `Dr. ${doctorUser.firstName} ${doctorUser.lastName}`,
+        })
+      : null;
+
     // 4. Create prescription and prescription items in DB
     const prescription = await prisma.prescription.create({
       data: {
         consultationId: resolvedConsultationId,
         doctorId: doctorUser.id,
         status: PrescriptionStatus.ISSUED,
+        ...(assignedPickup ? { statusReason: `PICKUP_JSON:${JSON.stringify(assignedPickup)}` } : {}),
         items: {
           create: items.map((it: any) => ({
             medication: String(it.medication).trim(),
@@ -1049,8 +958,10 @@ router.post('/', requireRole([Role.DOCTOR]), async (req: Request, res: Response)
       await notify({
         userId: targetPatientId,
         type: NotificationType.GENERIC,
-        title: 'New e-Prescription issued',
-        body: `Dr. ${doctorUser.firstName} ${doctorUser.lastName} issued an Ed25519-signed prescription and sent it to the Pharmacy for dispensing.`,
+        title: assignedPickup ? 'New e-Prescription & Pickup Hospital Assigned' : 'New e-Prescription issued',
+        body: assignedPickup
+          ? `Dr. ${doctorUser.firstName} ${doctorUser.lastName} issued your e-prescription and assigned pickup at ${assignedPickup.name} (${assignedPickup.county} — ${assignedPickup.area}). Pickup Code: ${assignedPickup.pickupCode}.`
+          : `Dr. ${doctorUser.firstName} ${doctorUser.lastName} issued an Ed25519-signed prescription and sent it to the Pharmacy for dispensing.`,
         link: '/patient?tab=prescriptions',
       });
     }
@@ -1153,17 +1064,17 @@ router.post('/:id/dispense', requireRole([Role.DOCTOR, Role.NURSE, Role.PHARMACI
 router.patch('/:id/dispense', requireRole([Role.DOCTOR, Role.NURSE, Role.PHARMACIST]), dispensePrescriptionHandler);
 
 // ==========================================
-// 6B. PATIENT SELECTS NEARBY CHEMIST / HOSPITAL FOR PICKUP
+// 6B. DOCTOR OR PATIENT ASSIGNS NEARBY CHEMIST / HOSPITAL FOR PICKUP
 // ==========================================
-router.post('/:id/pickup-location', requireRole([Role.PATIENT]), async (req: Request, res: Response) => {
+router.post('/:id/pickup-location', requireRole([Role.PATIENT, Role.DOCTOR]), async (req: Request, res: Response) => {
   try {
     const prescriptionId = String(req.params.id);
     const user = (req as any).user;
     const { facilityId, area } = req.body || {};
 
-    const facility = NEARBY_PHARMACIES.find(f => f.id === String(facilityId));
+    const facility = KENYA_FACILITIES.find(f => f.id === String(facilityId));
     if (!facility) {
-      return res.status(400).json({ error: 'Please select a valid nearby chemist or hospital' });
+      return res.status(400).json({ error: 'Please select a valid Kenya hospital or chemist' });
     }
 
     const prescription = await prisma.prescription.findUnique({
@@ -1174,7 +1085,7 @@ router.post('/:id/pickup-location', requireRole([Role.PATIENT]), async (req: Req
     if (!prescription) {
       return res.status(404).json({ error: 'Prescription not found' });
     }
-    if (prescription.consultation.patientId !== user.id) {
+    if (user.role === Role.PATIENT && prescription.consultation.patientId !== user.id) {
       return res.status(403).json({ error: 'You can only select pickup locations for your own prescriptions' });
     }
     if (prescription.status === PrescriptionStatus.REVOKED) {
@@ -1184,19 +1095,12 @@ router.post('/:id/pickup-location', requireRole([Role.PATIENT]), async (req: Req
       return res.status(400).json({ error: 'This prescription has already been dispensed' });
     }
 
-    const pickupCode = `PKP-${Math.floor(1000 + Math.random() * 9000)}`;
-    const pickupPayload = {
-      facilityId: facility.id,
-      name: facility.name,
-      type: facility.type,
+    const isDoctor = user.role === Role.DOCTOR;
+    const pickupPayload = buildPickupPayload(facility, {
       area: area ? String(area) : facility.area,
-      county: facility.county,
-      address: facility.address,
-      hours: facility.hours,
-      phone: facility.phone,
-      pickupCode,
-      selectedAt: new Date().toISOString(),
-    };
+      assignedByDoctor: isDoctor,
+      assignedByName: isDoctor ? `Dr. ${user.firstName} ${user.lastName}` : undefined,
+    });
 
     const updated = await prisma.prescription.update({
       where: { id: prescriptionId },
@@ -1207,18 +1111,33 @@ router.post('/:id/pickup-location', requireRole([Role.PATIENT]), async (req: Req
         items: true,
         signature: true,
         doctor: { select: { id: true, firstName: true, lastName: true, email: true } },
+        consultation: {
+          include: {
+            patient: { select: { id: true, firstName: true, lastName: true, email: true } },
+          },
+        },
       },
     });
 
     await createChainedAuditEvent({
-      action: 'SELECT_PICKUP_PHARMACY',
+      action: isDoctor ? 'DOCTOR_ASSIGN_PICKUP_HOSPITAL' : 'SELECT_PICKUP_PHARMACY',
       resource: `Prescription:${prescriptionId}`,
       userId: user.id,
       ipAddress: req.ip || 'unknown',
     });
 
+    if (isDoctor && prescription.consultation.patientId) {
+      await notify({
+        userId: prescription.consultation.patientId,
+        type: NotificationType.GENERIC,
+        title: 'Pickup hospital assigned for your prescription',
+        body: `Dr. ${user.firstName} ${user.lastName} assigned ${facility.name} (${facility.county} — ${facility.area}) for your medication pickup. Pickup Code: ${pickupPayload.pickupCode}.`,
+        link: '/patient?tab=prescriptions',
+      });
+    }
+
     res.json({
-      message: `Pickup location confirmed at ${facility.name}. Present Pickup Code ${pickupCode} when collecting your medication.`,
+      message: `Pickup location confirmed at ${facility.name} (${facility.county}). Pickup Code: ${pickupPayload.pickupCode}.`,
       pickup: pickupPayload,
       prescription: updated,
     });
