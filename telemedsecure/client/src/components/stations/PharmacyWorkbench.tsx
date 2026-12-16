@@ -32,6 +32,7 @@ import {
   ClipboardList,
   Filter,
   ArrowUpDown,
+  MapPin
 } from 'lucide-react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -133,6 +134,17 @@ export default function PharmacyWorkbench() {
   const [showAddDrugModal, setShowAddDrugModal]     = useState(false);
   const [restockTarget, setRestockTarget]           = useState<MedicationInventory | null>(null);
   const [dispenseTarget, setDispenseTarget]         = useState<Prescription | null>(null);
+  const [dispensePickupCode, setDispensePickupCode] = useState('');
+  const [dispenseNotes, setDispenseNotes]           = useState('');
+
+  const parsePickupInfo = (statusReason?: string | null) => {
+    if (!statusReason || !statusReason.startsWith('PICKUP_JSON:')) return null;
+    try {
+      return JSON.parse(statusReason.slice('PICKUP_JSON:'.length));
+    } catch {
+      return null;
+    }
+  };
 
   // Feedback
   const [actionSuccess, setActionSuccess]   = useState<string | null>(null);
@@ -183,20 +195,30 @@ export default function PharmacyWorkbench() {
 
   const confirmDispense = async () => {
     if (!dispenseTarget) return;
+    const pickup = parsePickupInfo(dispenseTarget.statusReason);
+    if (pickup?.pickupCode && dispensePickupCode.trim().toUpperCase() !== String(pickup.pickupCode).trim().toUpperCase()) {
+      setActionError(`Please enter the matching Pickup Code (${pickup.pickupCode}) presented by the patient.`);
+      return;
+    }
     setSubmitting(true);
     setActionError(null);
     try {
       const res = await fetch(`${API_BASE}/prescriptions/${dispenseTarget.id}/dispense`, {
         method: 'POST',
         headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
+        body: JSON.stringify({
+          pickupCode: dispensePickupCode.trim() || undefined,
+          pharmacyNotes: dispenseNotes.trim() || undefined,
+        }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error((err as { error?: string }).error || 'Failed to dispense prescription');
       }
-      setActionSuccess(`Prescription RX-${dispenseTarget.id.slice(0, 8).toUpperCase()} dispensed successfully.`);
+      setActionSuccess(`Prescription RX-${dispenseTarget.id.slice(0, 8).toUpperCase()} dispensed successfully. Audit trail now reads Dispensed.`);
       setDispenseTarget(null);
+      setDispensePickupCode('');
+      setDispenseNotes('');
       fetchAll(true);
       setTimeout(() => setActionSuccess(null), 5000);
     } catch (err: unknown) {
@@ -531,10 +553,29 @@ export default function PharmacyWorkbench() {
                               </span>
                             )}
                           </div>
-                          <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                            <span className="px-2 py-0.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 font-mono font-bold">Pickup Code: RXPU-{String(rx.id).slice(0,8).toUpperCase()}</span>
-                            <span className="text-slate-500">Patient shows this code at pickup.</span>
-                          </div>
+
+                          {(() => {
+                            const pickup = parsePickupInfo(rx.statusReason);
+                            if (!pickup) return null;
+                            return (
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] pt-1">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-semibold">
+                                  <MapPin className="w-3 h-3" />
+                                  {pickup.name} ({pickup.county ? `${pickup.county} — ` : ''}{pickup.area})
+                                </span>
+                                {pickup.pickupCode && (
+                                  <span className="px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-mono font-bold">
+                                    Pickup: {pickup.pickupCode}
+                                  </span>
+                                )}
+                                {pickup.patientConfirmedAt && (
+                                  <span className="px-2 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 text-blue-300 font-semibold">
+                                    Patient Confirmed Pickup
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
 
                         {/* Right actions */}
@@ -788,19 +829,28 @@ export default function PharmacyWorkbench() {
       </div>
 
       {/* ── Modal: Dispense Confirmation ── */}
-      {dispenseTarget && (
+      {dispenseTarget && (() => {
+        const pickup = parsePickupInfo(dispenseTarget.statusReason);
+        return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl p-6 space-y-4">
+          <div className="w-full max-w-md rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl p-6 space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <PackageCheck className="w-5 h-5 text-emerald-400" />
                 Confirm Dispense
               </h3>
-              <button onClick={() => setDispenseTarget(null)} className="text-slate-400 hover:text-white">
+              <button
+                onClick={() => {
+                  setDispenseTarget(null);
+                  setDispensePickupCode('');
+                  setDispenseNotes('');
+                }}
+                className="text-slate-400 hover:text-white"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="text-sm text-slate-300 space-y-2">
+            <div className="text-sm text-slate-300 space-y-3">
               <p>
                 Dispense prescription{' '}
                 <span className="font-mono text-cyan-400 font-bold">RX-{dispenseTarget.id.slice(0, 8).toUpperCase()}</span> for{' '}
@@ -809,9 +859,24 @@ export default function PharmacyWorkbench() {
                 </span>
                 ?
               </p>
-              <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200">
-                <span className="font-bold">Pickup Code:</span> <span className="font-mono">RXPU-{String(dispenseTarget.id).slice(0,8).toUpperCase()}</span> — confirm this code with the patient before handing over drugs.
-              </div>
+
+              {pickup && (
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-1 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-emerald-300 flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5" />
+                      {pickup.name}
+                    </span>
+                    {pickup.pickupCode && (
+                      <span className="font-mono font-bold text-cyan-300">Expected: {pickup.pickupCode}</span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-300">
+                    {pickup.county ? `${pickup.county} County — ` : ''}{pickup.area}
+                  </p>
+                </div>
+              )}
+
               <div className="rounded-xl bg-slate-800/60 p-3 space-y-1.5 text-xs">
                 {dispenseTarget.items.map((item, i) => (
                   <div key={i} className="flex items-center gap-2">
@@ -822,6 +887,35 @@ export default function PharmacyWorkbench() {
                   </div>
                 ))}
               </div>
+
+              {pickup?.pickupCode && (
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1">
+                    Verify Patient Pickup Code *
+                  </label>
+                  <input
+                    type="text"
+                    value={dispensePickupCode}
+                    onChange={e => setDispensePickupCode(e.target.value.toUpperCase())}
+                    placeholder={`Enter ${pickup.pickupCode}`}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-white uppercase focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1">
+                  Pharmacist Dispensing Note (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={dispenseNotes}
+                  onChange={e => setDispenseNotes(e.target.value)}
+                  placeholder="e.g. Counselled on dosage & meals; issued full pack"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
               {dispenseTarget.items.some(i => i.isRestricted) && (
                 <div className="flex items-start gap-2 p-2.5 rounded-xl bg-violet-950/40 border border-violet-500/30 text-[11px] text-violet-300">
                   <ShieldAlert className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-violet-400" />
@@ -831,14 +925,18 @@ export default function PharmacyWorkbench() {
             </div>
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
               <button
-                onClick={() => setDispenseTarget(null)}
+                onClick={() => {
+                  setDispenseTarget(null);
+                  setDispensePickupCode('');
+                  setDispenseNotes('');
+                }}
                 className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition"
               >
                 Cancel
               </button>
               <button
                 onClick={confirmDispense}
-                disabled={submitting}
+                disabled={submitting || Boolean(pickup?.pickupCode && !dispensePickupCode.trim())}
                 className="px-5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold transition flex items-center gap-1.5 disabled:opacity-50"
               >
                 {submitting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <PackageCheck className="w-3.5 h-3.5" />}
@@ -847,7 +945,8 @@ export default function PharmacyWorkbench() {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ── Modal: Restock ── */}
       {restockTarget && (

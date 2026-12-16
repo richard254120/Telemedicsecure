@@ -1037,7 +1037,7 @@ const dispensePrescriptionHandler = async (req: Request, res: Response) => {
   try {
     const prescriptionId = String(req.params.id);
     const user = (req as any).user;
-    const { pharmacyNotes } = req.body || {};
+    const { pharmacyNotes, pickupCode } = req.body || {};
 
     const prescription = await prisma.prescription.findUnique({
       where: { id: prescriptionId }
@@ -1059,6 +1059,15 @@ const dispensePrescriptionHandler = async (req: Request, res: Response) => {
     if (prescription.statusReason && prescription.statusReason.startsWith('PICKUP_JSON:')) {
       try {
         const existingPickup = JSON.parse(prescription.statusReason.slice('PICKUP_JSON:'.length));
+        if (existingPickup?.pickupCode && pickupCode !== undefined && String(pickupCode).trim() !== '') {
+          const expected = String(existingPickup.pickupCode).trim().toUpperCase();
+          const supplied = String(pickupCode).trim().toUpperCase();
+          if (expected !== supplied) {
+            return res.status(400).json({
+              error: `Invalid Pickup Code. Expected ${expected} for ${existingPickup.name || 'this prescription'}.`,
+            });
+          }
+        }
         nextStatusReason = `PICKUP_JSON:${JSON.stringify({
           ...existingPickup,
           dispensedById: user.id,
@@ -1066,6 +1075,7 @@ const dispensePrescriptionHandler = async (req: Request, res: Response) => {
           dispensedByRole: user.role,
           dispensedNote: pharmacyNotes || 'Dispensed by pharmacist',
           dispensedAt: new Date().toISOString(),
+          pickupCodeVerified: Boolean(pickupCode),
         })}`;
       } catch {
         nextStatusReason = pharmacyNotes || 'Dispensed by pharmacist';
