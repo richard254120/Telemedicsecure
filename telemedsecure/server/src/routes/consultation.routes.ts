@@ -499,7 +499,7 @@ router.post('/triage-request', requireRole([Role.PATIENT]), async (req, res) => 
     await createChainedAuditEvent({
       action: 'TRIAGE_REQUEST_SUBMITTED',
       resource: `TriageAssessment:${triage.id}`,
-      userId,
+      userId: patientId,
       ipAddress: req.ip || 'unknown',
       details: { triageNumber, chiefComplaint, preferredAt: preferredDate?.toISOString() || null, assignedNurseId: assignedNurse?.id || null }
     });
@@ -512,7 +512,7 @@ router.post('/triage-request', requireRole([Role.PATIENT]), async (req, res) => 
       title: assignedNurse ? 'New triage request assigned to you' : 'New triage request',
       body: `${user.firstName} ${user.lastName} submitted symptoms and is waiting for triage (${triageNumber}).`,
       link: `/nurse?tab=triage&triageId=${triage.id}`,
-      metadata: { triageId: triage.id, patientId }
+      consultationId: null
     })));
 
     res.status(201).json({
