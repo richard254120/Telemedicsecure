@@ -819,10 +819,25 @@ export default function DoctorDashboard() {
   const patientPrescriptions = prescriptions.filter(rx => rx.consultation?.patientId === activePatient?.id || rx.patientId === activePatient?.id);
   const patientFlags = clinicalFlags.filter(f => f.consultation?.patientId === activePatient?.id);
 
+  const getLocalDateTimeMin = () => {
+    const d = new Date(Date.now() + 60_000);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${y}-${m}-${day}T${hh}:${mm}`;
+  };
+
   // 1. Handle Schedule Consultation
   const handleScheduleConsultation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activePatient || !scheduleDateTime) return;
+    const chosen = new Date(scheduleDateTime);
+    if (Number.isNaN(chosen.getTime()) || chosen.getTime() <= Date.now()) {
+      setActionError('Appointment date and time cannot be in the past. Please choose a time ahead.');
+      return;
+    }
     setScheduleSubmitting(true);
     setActionError(null);
     try {
@@ -2624,7 +2639,7 @@ export default function DoctorDashboard() {
 
             {bookingAction.mode === 'reschedule' ? (
               <Field label="New date & time" required>
-                <input type="datetime-local" value={bookingActionInput} onChange={(e) => setBookingActionInput(e.target.value)} className={INPUT_CLASS} />
+                <input type="datetime-local" min={getLocalDateTimeMin()} value={bookingActionInput} onChange={(e) => setBookingActionInput(e.target.value)} className={INPUT_CLASS} />
               </Field>
             ) : (
               <Field label="Reason (optional)">
@@ -2680,6 +2695,7 @@ export default function DoctorDashboard() {
                 <input
                   type="datetime-local"
                   required
+                  min={getLocalDateTimeMin()}
                   value={scheduleDateTime}
                   onChange={e => setScheduleDateTime(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-blue-500"

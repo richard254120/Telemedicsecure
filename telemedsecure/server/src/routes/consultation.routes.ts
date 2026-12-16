@@ -192,6 +192,13 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
       return res.status(400).json({ error: 'Doctor selection and scheduled appointment time are required' });
     }
 
+    const scheduledDate = new Date(scheduledAt);
+    if (Number.isNaN(scheduledDate.getTime()) || scheduledDate.getTime() <= Date.now() - 60_000) {
+      return res.status(400).json({
+        error: 'Appointment date and time cannot be in the past. Please choose a time ahead.',
+      });
+    }
+
     // Verify GDPR Consent
     const consentRecord = await prisma.consent.findFirst({
       where: { patientId, purpose: 'TELEMEDICINE_TREATMENT' },
@@ -364,6 +371,13 @@ router.post('/', requireRole([Role.DOCTOR, Role.ADMIN, Role.RECEPTIONIST, Role.C
 
   if (!patientId || !scheduledAt) {
     return res.status(400).json({ error: 'patientId and scheduledAt are required' });
+  }
+
+  const scheduledDate = new Date(scheduledAt);
+  if (Number.isNaN(scheduledDate.getTime()) || scheduledDate.getTime() <= Date.now() - 60_000) {
+    return res.status(400).json({
+      error: 'Appointment date and time cannot be in the past. Please choose a time ahead.',
+    });
   }
 
   if (!doctorId) {
@@ -655,6 +669,11 @@ router.patch('/:id/reschedule', requireRole(CLINICIAN_MANAGER_ROLES), async (req
     const next = new Date(newScheduledAt);
     if (Number.isNaN(next.getTime())) {
       return res.status(400).json({ error: 'newScheduledAt is not a valid date' });
+    }
+    if (next.getTime() <= Date.now() - 60_000) {
+      return res.status(400).json({
+        error: 'Rescheduled appointment time cannot be in the past. Please choose a time ahead.',
+      });
     }
     const consultation = await prisma.consultation.findUnique({
       where: { id },

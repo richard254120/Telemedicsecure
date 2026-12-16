@@ -597,6 +597,22 @@ export default function PatientDashboard() {
     }
   };
 
+  const getLocalTodayStr = () => {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const getMinTimeForSelectedDate = (dateStr: string) => {
+    if (!dateStr || dateStr !== getLocalTodayStr()) return undefined;
+    const ahead = new Date(Date.now() + 60_000);
+    const hh = String(ahead.getHours()).padStart(2, '0');
+    const mm = String(ahead.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
+  };
+
   const handleBookConsultation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bookDoctorId || !bookDate || !bookTime) {
@@ -604,10 +620,16 @@ export default function PatientDashboard() {
       return;
     }
 
+    const chosenDateTime = new Date(`${bookDate}T${bookTime}:00`);
+    if (Number.isNaN(chosenDateTime.getTime()) || chosenDateTime.getTime() <= Date.now()) {
+      setActionMessage('That appointment time has already passed. Please choose a date and time ahead.');
+      return;
+    }
+
     setBookingSubmitting(true);
     try {
       const headers = getAuthHeaders();
-      const scheduledAt = new Date(`${bookDate}T${bookTime}:00`).toISOString();
+      const scheduledAt = chosenDateTime.toISOString();
 
       const res = await fetch(`${API_BASE}/consultations/book`, {
         method: 'POST',
@@ -2628,7 +2650,7 @@ export default function PatientDashboard() {
                     value={bookDate}
                     onChange={e => setBookDate(e.target.value)}
                     required
-                    min={new Date().toISOString().split('T')[0]}
+                    min={getLocalTodayStr()}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500"
                   />
                 </div>
@@ -2640,6 +2662,7 @@ export default function PatientDashboard() {
                     type="time"
                     value={bookTime}
                     onChange={e => setBookTime(e.target.value)}
+                    min={getMinTimeForSelectedDate(bookDate)}
                     required
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500"
                   />
