@@ -387,11 +387,39 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
 });
 
 // Patient contacts nurse first: submit symptoms/vitals for triage, nurse then refers to doctor
+// Nurses/triage officers available for patient triage (optional selection)
+router.get('/nurses', requireAuth, async (req, res) => {
+  try {
+    const nurses = await prisma.user.findMany({
+      where: { role: { in: [Role.NURSE, Role.TRIAGE_OFFICER] }, isActive: true },
+      select: { id: true, firstName: true, lastName: true, role: true, specialty: true },
+      orderBy: { firstName: 'asc' }
+    });
+
+    const openCounts = await prisma.triageAssessment.groupBy({
+      by: ['officerId'],
+      where: { status: { in: ['WAITING', 'IN_TRIAGE'] as any }, officerId: { not: null } },
+      _count: { _all: true }
+    });
+    const loadById = new Map(openCounts.map((r: any) => [r.officerId, r._count._all]));
+
+    const enriched = nurses.map((n) => ({
+      ...n,
+      openTriageCases: loadById.get(n.id) || 0,
+      availability: (loadById.get(n.id) || 0) >= 10 ? 'BUSY' : 'AVAILABLE'
+    })).sort((a, b) => a.openTriageCases - b.openTriageCases || a.firstName.localeCompare(b.firstName));
+
+    res.json(enriched);
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to fetch nurses', details: err.message });
+  }
+});
+
 router.post('/triage-request', requireRole([Role.PATIENT]), async (req, res) => {
   try {
     const user = (req as any).user;
     const patientId = user.id;
-    const { reason, symptoms, notes, preferredAt, heartRate, bloodPressure, respiratoryRate, temperature, oxygenSat } = req.body || {};
+    const { reason, symptoms, notes, preferredAt, preferredNurseId, heartRate, bloodPressure, respiratoryRate, temperature, oxygenSat } = req.body || {};
 
     const chiefComplaint = String(reason || '').trim();
     if (!chiefComplaint) {
@@ -409,6 +437,29 @@ router.post('/triage-request', requireRole([Role.PATIENT]), async (req, res) => 
       }
     }
 
+    // Auto-assign nurse (or use patient-selected nurse if valid)
+    const nurses = await prisma.user.findMany({
+      where: { role: { in: [Role.NURSE, Role.TRIAGE_OFFICER] }, isActive: true },
+      select: { id: true, firstName: true, lastName: true, role: true }
+    });
+
+    let assignedNurse: { id: string; firstName: string; lastName: string; role: string } | null = null;
+    if (preferredNurseId) {
+      assignedNurse = nurses.find((n) => n.id === preferredNurseId) || null;
+      if (preferredNurseId && !assignedNurse) {
+        return res.status(400).json({ error: 'Selected nurse is not available. Please choose another nurse or use auto-assign.' });
+      }
+    }
+    if (!assignedNurse && nurses.length > 0) {
+      const openCounts = await prisma.triageAssessment.groupBy({
+        by: ['officerId'],
+        where: { status: { in: ['WAITING', 'IN_TRIAGE'] as any }, officerId: { in: nurses.map(n => n.id) } },
+        _count: { _all: true }
+      });
+      const loadById = new Map(openCounts.map((r: any) => [r.officerId, r._count._all]));
+      assignedNurse = [...nurses].sort((a, b) => (loadById.get(a.id) || 0) - (loadById.get(b.id) || 0))[0] || null;
+    }
+
     const intakePayload = {
       type: 'PATIENT_TRIAGE_REQUEST',
       reason: chiefComplaint,
@@ -417,6 +468,9 @@ router.post('/triage-request', requireRole([Role.PATIENT]), async (req, res) => 
       preferredAt: preferredDate ? preferredDate.toISOString() : null,
       reportedBy: 'PATIENT',
       reportedAt: new Date().toISOString(),
+      assignedNurseId: assignedNurse?.id || null,
+      assignedNurseName: assignedNurse ? `${assignedNurse.firstName} ${assignedNurse.lastName}` : null,
+      assignmentMode: preferredNurseId ? 'PATIENT_SELECTED' : 'AUTO_ASSIGNED'
     };
 
     const triageNumber = `TRG-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
@@ -424,6 +478,7 @@ router.post('/triage-request', requireRole([Role.PATIENT]), async (req, res) => 
       data: {
         triageNumber,
         patientId,
+        officerId: assignedNurse?.id || null,
         esiScore: 3,
         chiefComplaint,
         heartRate: heartRate !== undefined && heartRate !== '' ? Number(heartRate) : null,
@@ -432,11 +487,12 @@ router.post('/triage-request', requireRole([Role.PATIENT]), async (req, res) => 
         temperature: temperature !== undefined && temperature !== '' ? Number(temperature) : null,
         oxygenSat: oxygenSat !== undefined && oxygenSat !== '' ? Number(oxygenSat) : null,
         acuityNotes: JSON.stringify(intakePayload),
-        assignedQueue: 'Nurse Triage Intake Queue',
+        assignedQueue: assignedNurse ? `Nurse Triage — ${assignedNurse.firstName} ${assignedNurse.lastName}` : 'Nurse Triage Intake Queue',
         status: 'WAITING',
       },
       include: {
         patient: { select: { id: true, firstName: true, lastName: true, email: true } },
+        officer: { select: { id: true, firstName: true, lastName: true, role: true } }
       }
     });
 
@@ -445,25 +501,24 @@ router.post('/triage-request', requireRole([Role.PATIENT]), async (req, res) => 
       resource: `TriageAssessment:${triage.id}`,
       userId,
       ipAddress: req.ip || 'unknown',
-      details: { triageNumber, chiefComplaint, preferredAt: preferredDate?.toISOString() || null }
+      details: { triageNumber, chiefComplaint, preferredAt: preferredDate?.toISOString() || null, assignedNurseId: assignedNurse?.id || null }
     });
 
-    // Notify nurses/triage officers so they can review and refer to a doctor
-    const nurses = await prisma.user.findMany({
-      where: { role: { in: [Role.NURSE, Role.TRIAGE_OFFICER] }, isActive: true },
-      select: { id: true }
-    });
-    await Promise.all(nurses.map((n) => notify({
+    // Notify assigned nurse (or all nurses if none available)
+    const notifyTargets = assignedNurse ? [assignedNurse] : nurses;
+    await Promise.all(notifyTargets.map((n) => notify({
       userId: n.id,
       type: NotificationType.GENERIC,
-      title: 'New triage request',
-      body: `${user.firstName} ${user.lastName} submitted symptoms/vitals and is waiting for nurse triage (${triageNumber}).`,
+      title: assignedNurse ? 'New triage request assigned to you' : 'New triage request',
+      body: `${user.firstName} ${user.lastName} submitted symptoms and is waiting for triage (${triageNumber}).`,
       link: `/nurse?tab=triage&triageId=${triage.id}`,
       metadata: { triageId: triage.id, patientId }
     })));
 
     res.status(201).json({
-      message: 'Your symptoms and vitals were sent to the nurse for triage. A nurse will review and refer you to a doctor.',
+      message: assignedNurse
+        ? `Your symptoms were sent to Nurse ${assignedNurse.firstName} ${assignedNurse.lastName} for triage. They will review and refer you to a doctor.`
+        : 'Your symptoms were sent to the nurse triage queue. A nurse will review and refer you to a doctor.',
       triage
     });
   } catch (err: any) {

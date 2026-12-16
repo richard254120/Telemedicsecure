@@ -149,6 +149,7 @@ export default function PatientDashboard() {
   const [bookHeartRate, setBookHeartRate] = useState('');
   const [bookTemp, setBookTemp] = useState('');
   const [bookSpo2, setBookSpo2] = useState('');
+  const [selectedTriageNurseId, setSelectedTriageNurseId] = useState('');
   const [bookPayNow, setBookPayNow] = useState(true);
   const [bookPaymentMethod, setBookPaymentMethod] = useState<'MPESA' | 'CREDIT_CARD' | 'HSA_FSA'>('MPESA');
   const [bookPayAccount, setBookPayAccount] = useState('');
@@ -359,7 +360,7 @@ export default function PatientDashboard() {
   const fetchNurses = async () => {
     try {
       const headers = getAuthHeaders();
-      const res = await fetch(`${API_BASE}/vital-signs/nurses`, { headers });
+      const res = await fetch(`${API_BASE}/consultations/nurses`, { headers });
       if (res.ok) {
         const data = await res.json();
         setNursesList(Array.isArray(data) ? data : []);
@@ -636,6 +637,10 @@ export default function PatientDashboard() {
     return `${hh}:${mm}`;
   };
 
+  useEffect(() => {
+    if (showBookModal) void fetchNurses();
+  }, [showBookModal]);
+
   const handleBookConsultation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bookReason.trim()) {
@@ -671,10 +676,7 @@ export default function PatientDashboard() {
           symptoms: bookSymptoms,
           notes: bookNotes,
           preferredAt,
-          bloodPressure: bookBp || undefined,
-          heartRate: bookHeartRate || undefined,
-          temperature: bookTemp || undefined,
-          oxygenSat: bookSpo2 || undefined,
+          preferredNurseId: selectedTriageNurseId || undefined,
         })
       });
 
@@ -690,6 +692,7 @@ export default function PatientDashboard() {
         setBookSpo2('');
         setBookDate('');
         setBookTime('');
+        setSelectedTriageNurseId('');
         fetchPatientData();
         setTimeout(() => setActionMessage(null), 6000);
       } else {
@@ -2737,7 +2740,7 @@ export default function PatientDashboard() {
       {/* Patient Nurse Triage Request Modal (nurse-first workflow) */}
       {showBookModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
-          <div className="relative w-full max-w-lg bg-slate-900 border border-slate-700/80 rounded-3xl shadow-2xl overflow-hidden my-8 p-6 sm:p-8 space-y-6 animate-fadeIn">
+          <div className="relative w-full max-w-lg max-h-[90vh] overflow-y-auto bg-slate-900 border border-slate-700/80 rounded-3xl shadow-2xl my-4 p-6 sm:p-7 space-y-5 animate-fadeIn">
             <div className="flex items-center justify-between border-b border-slate-800 pb-4">
               <div className="flex items-center space-x-3">
                 <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
@@ -2745,22 +2748,42 @@ export default function PatientDashboard() {
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-white">Contact Nurse for Triage</h3>
-                  <p className="text-xs text-slate-400">Send symptoms & vitals to a nurse — they will review and refer you to a doctor</p>
+                  <p className="text-xs text-slate-400">Send your symptoms to a nurse — they will review and refer you to a doctor</p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setShowBookModal(false)}
                 className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition"
+                aria-label="Close"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/20 text-[11px] text-cyan-200/90">
-              <span className="font-semibold text-cyan-300">How it works:</span> Submit your symptoms and any vitals you know. A nurse will review/correct them and refer you to the right doctor. You do not pick a doctor directly.
+              <span className="font-semibold text-cyan-300">How it works:</span> Describe your symptoms. A nurse will review them, take/confirm vitals if needed, and refer you to the right doctor. You do not pick a doctor directly.
             </div>
 
             <form onSubmit={handleBookConsultation} className="space-y-4">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
+                  Assign Nurse (optional)
+                </label>
+                <select
+                  value={selectedTriageNurseId}
+                  onChange={e => setSelectedTriageNurseId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs font-semibold focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="">Any available nurse (fastest) — recommended</option>
+                  {nursesList.map((n: any) => (
+                    <option key={n.id} value={n.id}>
+                      {n.firstName} {n.lastName} ({n.role === 'TRIAGE_OFFICER' ? 'Triage Officer' : 'Nurse'}){n.openTriageCases !== undefined ? ` • ${n.openTriageCases} active case(s)` : ''}{n.availability === 'BUSY' ? ' • Busy' : ''}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-slate-500 mt-1">Leave as “Any available nurse” for fastest response.</p>
+              </div>
               <div>
                 <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
                   Reason for Visit / Chief Complaint *
@@ -2791,25 +2814,6 @@ export default function PatientDashboard() {
                   required
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                 />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">Blood Pressure (optional)</label>
-                  <input type="text" value={bookBp} onChange={e => setBookBp(e.target.value)} placeholder="e.g. 120/80" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500" />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">Heart Rate (bpm)</label>
-                  <input type="number" value={bookHeartRate} onChange={e => setBookHeartRate(e.target.value)} placeholder="e.g. 78" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500" />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">Temperature (°C)</label>
-                  <input type="number" step="0.1" value={bookTemp} onChange={e => setBookTemp(e.target.value)} placeholder="e.g. 36.8" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500" />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">SpO2 (%)</label>
-                  <input type="number" step="0.1" value={bookSpo2} onChange={e => setBookSpo2(e.target.value)} placeholder="e.g. 98" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500" />
-                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

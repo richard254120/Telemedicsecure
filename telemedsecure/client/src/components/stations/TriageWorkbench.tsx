@@ -182,6 +182,11 @@ export default function TriageWorkbench() {
     }
   };
 
+  const parseTriageNotes = (raw: string | null) => {
+    if (!raw) return null;
+    try { const p = JSON.parse(raw); return p && typeof p === 'object' ? p : null; } catch { return null; }
+  };
+
   const getEsiBadge = (score: number) => {
     switch (score) {
       case 1:
@@ -336,6 +341,23 @@ export default function TriageWorkbench() {
                     <p className="text-xs text-slate-300 mt-1 font-medium">
                       Chief Complaint: <span className="text-white">{item.chiefComplaint}</span>
                     </p>
+                    {(() => {
+                      const meta = parseTriageNotes(item.acuityNotes);
+                      const symptoms = meta?.symptoms || '';
+                      const notes = meta?.notes || '';
+                      const preferredAt = meta?.preferredAt;
+                      if (!symptoms && !notes && !preferredAt) return null;
+                      return (
+                        <div className="mt-2 space-y-1 text-[11px] text-slate-300">
+                          {symptoms && <p><span className="text-slate-500">Symptoms reported by patient:</span> <span className="text-white">{symptoms}</span></p>}
+                          {notes && <p><span className="text-slate-500">Patient notes:</span> <span className="text-slate-200">{notes}</span></p>}
+                          {preferredAt && <p><span className="text-slate-500">Preferred time:</span> <span className="text-cyan-300">{new Date(preferredAt).toLocaleString()}</span></p>}
+                        </div>
+                      );
+                    })()}
+                    {item.officer && (
+                      <p className="mt-1 text-[11px] text-emerald-300">Assigned nurse: {item.officer.firstName} {item.officer.lastName}</p>
+                    )}
                   </div>
 
                   {/* Vitals Telemetry Row */}
@@ -375,7 +397,33 @@ export default function TriageWorkbench() {
                   )}
                   {!item.consultationId ? (
                     <button
-                      onClick={() => { setReferTarget(item); setReferNotes(''); if (!referWhen) { const d = new Date(Date.now()+60*60*1000); d.setMinutes(0,0,0); setReferWhen(d.toISOString().slice(0,16)); } }}
+                      onClick={() => {
+                        setReferTarget(item);
+                        setReferNotes('');
+                        if (!referWhen) { const d = new Date(Date.now()+60*60*1000); d.setMinutes(0,0,0); setReferWhen(d.toISOString().slice(0,16)); }
+                        // Preselect best-matching doctor by symptoms/specialty
+                        const complaint = String(item?.chiefComplaint || '').toLowerCase();
+                        let symptoms = '';
+                        try { symptoms = String(JSON.parse(item?.acuityNotes || '{}').symptoms || '').toLowerCase(); } catch {}
+                        const t = `${complaint} ${symptoms}`;
+                        const score = (d: any) => {
+                          const s = String(d.specialty || '').toLowerCase();
+                          const rules: string[][] = [
+                            ['cardio','heart','chest','bp','hypertens','palpitation'],
+                            ['derma','skin','rash','acne','itch'],
+                            ['psych','mental','anxiety','depress','stress','therapy','behavior'],
+                            ['obgyn','gyn','pregnan','uterus'],
+                            ['pediat','child','baby','infant'],
+                            ['ortho','bone','joint','fracture','back pain'],
+                            ['neuro','headache','migraine','seizure','nerve'],
+                          ];
+                          for (const group of rules) { if (group.some(k=>t.includes(k)) && group.some(k=>s.includes(k))) return 2; }
+                          if (s.includes('general') || s.includes('family') || s.includes('internal')) return 1;
+                          return 0;
+                        };
+                        const best = [...doctors].sort((a:any,b:any)=>score(b)-score(a))[0];
+                        if (best) setReferDoctorId(best.id);
+                      }}
                       className="px-3 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 text-xs font-bold flex items-center space-x-1.5 transition"
                     >
                       <Stethoscope className="w-3.5 h-3.5" />
@@ -411,13 +459,39 @@ export default function TriageWorkbench() {
             </div>
             <form onSubmit={handleReferToDoctor} className="space-y-3">
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Assign Doctor *</label>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Assign Doctor * (recommended by symptoms/specialty)</label>
                 <select value={referDoctorId} onChange={e => setReferDoctorId(e.target.value)} required className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-cyan-500">
                   <option value="">Select a doctor...</option>
-                  {doctors.map((d: any) => (
-                    <option key={d.id} value={d.id}>Dr. {d.firstName} {d.lastName} ({d.specialty || 'General'})</option>
-                  ))}
+                  {(() => {
+                    const complaint = String(referTarget?.chiefComplaint || '').toLowerCase();
+                    const symptoms = (() => { try { return String(JSON.parse(referTarget?.acuityNotes || '{}').symptoms || '').toLowerCase(); } catch { return ''; } })();
+                    const text = `${complaint} ${symptoms}`;
+                    const score = (d: any) => {
+                      const s = String(d.specialty || '').toLowerCase();
+                      const rules: string[][] = [
+                        ['cardio','heart','chest','bp','hypertens','palpitation'],
+                        ['derma','skin','rash','acne','itch'],
+                        ['psych','mental','anxiety','depress','stress','therapy','behavior'],
+                        ['obgyn','gyn','pregnan','uterus'],
+                        ['pediat','child','baby','infant'],
+                        ['ortho','bone','joint','fracture','back pain'],
+                        ['neuro','headache','migraine','seizure','nerve'],
+                      ];
+                      for (const group of rules) {
+                        if (group.some(k => text.includes(k)) && group.some(k => s.includes(k))) return 2;
+                      }
+                      if (s.includes('general') || s.includes('family') || s.includes('internal')) return 1;
+                      return 0;
+                    };
+                    return [...doctors].sort((a: any, b: any) => score(b) - score(a) || `${a.firstName}${a.lastName}`.localeCompare(`${b.firstName}${b.lastName}`))
+                      .map((d: any) => {
+                        const sc = score(d);
+                        const tag = sc === 2 ? '★ Recommended — ' : sc === 1 ? 'General — ' : '';
+                        return <option key={d.id} value={d.id}>{tag}Dr. {d.firstName} {d.lastName} ({d.specialty || 'General Practice'})</option>;
+                      });
+                  })()}
                 </select>
+                <p className="text-[10px] text-slate-500 mt-1">★ Recommended doctors are matched to the patient's symptoms/specialty.</p>
               </div>
               <div>
                 <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Appointment Date & Time *</label>
