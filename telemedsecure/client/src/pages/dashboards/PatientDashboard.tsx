@@ -12,6 +12,7 @@ import {
   Download,
   Trash2,
   CheckCircle2,
+  AlertCircle,
   AlertTriangle,
   Clock,
   ArrowRight,
@@ -86,6 +87,7 @@ export default function PatientDashboard() {
   const [loading, setLoading] = useState<boolean>(true);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [successPopup, setSuccessPopup] = useState<{ title: string; message: string } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Care & Access state (care team, temporary access keys, access log)
@@ -694,18 +696,18 @@ export default function PatientDashboard() {
         setBookDate('');
         setBookTime('');
         setSelectedTriageNurseId('');
-        window.alert(msg);
+        setSuccessPopup({ title: 'Triage Request Submitted', message: msg });
         fetchPatientData();
         setTimeout(() => setActionMessage(null), 8000);
       } else {
         const errMsg = data.error || data.details || 'Failed to submit triage request';
         setActionMessage(errMsg);
-        window.alert(errMsg);
+        setSuccessPopup({ title: 'Submission Failed', message: errMsg });
       }
     } catch (e: any) {
       const errMsg = e?.message || 'Failed to submit triage request';
       setActionMessage(`Error: ${errMsg}`);
-      window.alert(`Error: ${errMsg}`);
+      setSuccessPopup({ title: 'Submission Failed', message: `Error: ${errMsg}` });
     } finally {
       setBookingSubmitting(false);
     }
@@ -2880,6 +2882,43 @@ export default function PatientDashboard() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Submission Result Popup */}
+      {successPopup && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl bg-slate-900 border border-slate-700/80 shadow-2xl p-6 space-y-4 animate-fadeIn">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border ${successPopup.title === 'Triage Request Submitted' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-rose-500/10 border-rose-500/30 text-rose-400'}`}>
+                  {successPopup.title === 'Triage Request Submitted' ? <CheckCircle2 className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white">{successPopup.title}</h3>
+                  <p className="text-xs text-slate-400">TeleMedSecure notification</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSuccessPopup(null)}
+                className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-sm text-slate-200 leading-relaxed">{successPopup.message}</p>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setSuccessPopup(null)}
+                className="px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-semibold transition"
+              >
+                OK
+              </button>
+            </div>
           </div>
         </div>
       )}
