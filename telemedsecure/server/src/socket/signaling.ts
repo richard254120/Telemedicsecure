@@ -208,6 +208,26 @@ export const setupSignaling = (io: Server) => {
     });
 
     socket.on('start-consultation', async (data: { consultationId: string, userId: string }) => {
+      try {
+        // Enforce pre-consultation payment: if an invoice exists for this consultation, it must be paid.
+        const unpaidInvoice = await prisma.invoice.findFirst({
+          where: { consultationId: data.consultationId, status: { in: ['PENDING', 'PARTIALLY_PAID'] as any } },
+          select: { id: true, invoiceNumber: true, patientDue: true, status: true }
+        });
+        if (unpaidInvoice) {
+          socket.emit('consultation-payment-required', {
+            consultationId: data.consultationId,
+            invoiceId: unpaidInvoice.id,
+            invoiceNumber: unpaidInvoice.invoiceNumber,
+            amountDue: unpaidInvoice.patientDue,
+            message: 'Payment is required before this consultation can start. Please pay the consultation invoice first.'
+          });
+          return;
+        }
+      } catch (e: any) {
+        console.error('Payment check failed:', e.message);
+      }
+
       await prisma.consultation.update({
         where: { id: data.consultationId },
         data: { status: 'IN_PROGRESS', startedAt: new Date() }

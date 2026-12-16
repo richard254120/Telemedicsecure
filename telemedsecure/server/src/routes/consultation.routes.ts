@@ -13,6 +13,37 @@ import { getWaitingRoomsSnapshot, forceCloseCallRoom } from '../socket/signaling
 const router = Router();
 const prisma = new PrismaClient();
 
+const DEFAULT_CONSULTATION_FEE = 50;
+
+async function ensureConsultationInvoice(patientId: string, consultationId: string, scheduledAt: Date) {
+  const existing = await prisma.invoice.findFirst({ where: { consultationId } });
+  if (existing) return existing;
+  const invoiceNumber = `INV-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+  return prisma.invoice.create({
+    data: {
+      invoiceNumber,
+      patientId,
+      consultationId,
+      totalAmount: DEFAULT_CONSULTATION_FEE,
+      insuranceCovered: 0,
+      patientDue: DEFAULT_CONSULTATION_FEE,
+      status: 'PENDING' as any,
+      dueDate: scheduledAt,
+      notes: 'Pre-consultation telemedicine fee (payment required before doctor consultation)',
+      items: {
+        create: [{
+          serviceType: 'CONSULTATION',
+          cptCode: '99213',
+          description: 'Telemedicine consultation (prepaid before appointment)',
+          quantity: 1,
+          unitPrice: DEFAULT_CONSULTATION_FEE,
+          totalPrice: DEFAULT_CONSULTATION_FEE
+        }]
+      }
+    }
+  });
+}
+
 router.use(requireAuth);
 
 /**
@@ -192,6 +223,14 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
       return res.status(400).json({ error: 'Doctor selection and scheduled appointment time are required' });
     }
 
+    const scheduledDate = new Date(scheduledAt);
+    if (Number.isNaN(scheduledDate.getTime())) {
+      return res.status(400).json({ error: 'Invalid appointment date/time.' });
+    }
+    if (scheduledDate.getTime() < Date.now() - 60_000) {
+      return res.status(400).json({ error: 'Cannot schedule an appointment in the past. Please select a valid future date and time.' });
+    }
+
     // Verify GDPR Consent
     const consentRecord = await prisma.consent.findFirst({
       where: { patientId, purpose: 'TELEMEDICINE_TREATMENT' },
@@ -246,7 +285,7 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
         doctorId,
         // New self-bookings start as a PENDING request the clinician must action.
         status: ConsultationStatus.PENDING,
-        scheduledAt: new Date(scheduledAt),
+        scheduledAt: scheduledDate,
         encryptedNotes,
         notesIv,
         notesAuthTag,
@@ -259,6 +298,13 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
       }
     });
 
+    // Auto-create pre-consultation invoice (payment required before consultation)
+    try {
+      await ensureConsultationInvoice(patientId, consultation.id, scheduledDate);
+    } catch (e) {
+      console.error('Failed to auto-create consultation invoice:', e);
+    }
+
     await createChainedAuditEvent({
       action: 'BOOK_CONSULTATION',
       resource: `Consultation:${consultation.id}`,
@@ -267,12 +313,12 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
     });
 
     // Tell the clinician there is a new booking request awaiting them.
-    const when = new Date(scheduledAt).toLocaleString();
+    const when = scheduledDate.toLocaleString();
     await notify({
       userId: doctorId,
       type: NotificationType.BOOKING_CREATED,
       title: 'New consultation request',
-      body: `${user.firstName} ${user.lastName} requested a consultation for ${when}.`,
+      body: `${user.firstName} ${user.lastName} requested a consultation for ${when}. Payment is required before consultation.`,
       link: `/doctor?tab=schedule&consultationId=${consultation.id}`,
       consultationId: consultation.id
     });
@@ -281,6 +327,91 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
     broadcastAdminOps('booking.created', { consultationId: consultation.id });
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to book consultation', details: err.message });
+  }
+});
+
+// Patient contacts nurse first: submit symptoms/vitals for triage, nurse then refers to doctor
+router.post('/triage-request', requireRole([Role.PATIENT]), async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const patientId = user.id;
+    const { reason, symptoms, notes, preferredAt, heartRate, bloodPressure, respiratoryRate, temperature, oxygenSat } = req.body || {};
+
+    const chiefComplaint = String(reason || '').trim();
+    if (!chiefComplaint) {
+      return res.status(400).json({ error: 'Reason for visit / chief complaint is required.' });
+    }
+
+    let preferredDate: Date | null = null;
+    if (preferredAt) {
+      preferredDate = new Date(preferredAt);
+      if (Number.isNaN(preferredDate.getTime())) {
+        return res.status(400).json({ error: 'Invalid preferred appointment date/time.' });
+      }
+      if (preferredDate.getTime() < Date.now() - 60_000) {
+        return res.status(400).json({ error: 'Cannot select a past date/time. Please choose a valid future appointment time.' });
+      }
+    }
+
+    const intakePayload = {
+      type: 'PATIENT_TRIAGE_REQUEST',
+      reason: chiefComplaint,
+      symptoms: String(symptoms || '').trim(),
+      notes: String(notes || '').trim(),
+      preferredAt: preferredDate ? preferredDate.toISOString() : null,
+      reportedBy: 'PATIENT',
+      reportedAt: new Date().toISOString(),
+    };
+
+    const triageNumber = `TRG-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+    const triage = await prisma.triageAssessment.create({
+      data: {
+        triageNumber,
+        patientId,
+        esiScore: 3,
+        chiefComplaint,
+        heartRate: heartRate !== undefined && heartRate !== '' ? Number(heartRate) : null,
+        bloodPressure: bloodPressure ? String(bloodPressure) : null,
+        respiratoryRate: respiratoryRate !== undefined && respiratoryRate !== '' ? Number(respiratoryRate) : null,
+        temperature: temperature !== undefined && temperature !== '' ? Number(temperature) : null,
+        oxygenSat: oxygenSat !== undefined && oxygenSat !== '' ? Number(oxygenSat) : null,
+        acuityNotes: JSON.stringify(intakePayload),
+        assignedQueue: 'Nurse Triage Intake Queue',
+        status: 'WAITING',
+      },
+      include: {
+        patient: { select: { id: true, firstName: true, lastName: true, email: true } },
+      }
+    });
+
+    await createChainedAuditEvent({
+      action: 'TRIAGE_REQUEST_SUBMITTED',
+      resource: `TriageAssessment:${triage.id}`,
+      userId,
+      ipAddress: req.ip || 'unknown',
+      details: { triageNumber, chiefComplaint, preferredAt: preferredDate?.toISOString() || null }
+    });
+
+    // Notify nurses/triage officers so they can review and refer to a doctor
+    const nurses = await prisma.user.findMany({
+      where: { role: { in: [Role.NURSE, Role.TRIAGE_OFFICER] }, isActive: true },
+      select: { id: true }
+    });
+    await Promise.all(nurses.map((n) => notify({
+      userId: n.id,
+      type: NotificationType.GENERIC,
+      title: 'New triage request',
+      body: `${user.firstName} ${user.lastName} submitted symptoms/vitals and is waiting for nurse triage (${triageNumber}).`,
+      link: `/nurse?tab=triage&triageId=${triage.id}`,
+      metadata: { triageId: triage.id, patientId }
+    })));
+
+    res.status(201).json({
+      message: 'Your symptoms and vitals were sent to the nurse for triage. A nurse will review and refer you to a doctor.',
+      triage
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to submit triage request', details: err.message });
   }
 });
 
@@ -300,6 +431,14 @@ router.post('/', requireRole([Role.DOCTOR, Role.ADMIN, Role.RECEPTIONIST, Role.C
 
   if (!patientId || !scheduledAt) {
     return res.status(400).json({ error: 'patientId and scheduledAt are required' });
+  }
+
+  const scheduledDate = new Date(scheduledAt);
+  if (Number.isNaN(scheduledDate.getTime())) {
+    return res.status(400).json({ error: 'Invalid appointment date/time.' });
+  }
+  if (scheduledDate.getTime() < Date.now() - 60_000) {
+    return res.status(400).json({ error: 'Cannot schedule an appointment in the past. Please select a valid future date and time.' });
   }
 
   if (!doctorId) {
@@ -334,8 +473,15 @@ router.post('/', requireRole([Role.DOCTOR, Role.ADMIN, Role.RECEPTIONIST, Role.C
   }
 
   const consultation = await prisma.consultation.create({
-    data: { patientId, doctorId, scheduledAt: new Date(scheduledAt) }
+    data: { patientId, doctorId, scheduledAt: scheduledDate }
   });
+
+  // Auto-create pre-consultation invoice (payment required before consultation)
+  try {
+    await ensureConsultationInvoice(patientId, consultation.id, scheduledDate);
+  } catch (e) {
+    console.error('Failed to auto-create consultation invoice:', e);
+  }
 
   await createChainedAuditEvent({
     action: 'CREATE_CONSULTATION',
@@ -349,7 +495,7 @@ router.post('/', requireRole([Role.DOCTOR, Role.ADMIN, Role.RECEPTIONIST, Role.C
     userId: patientId,
     type: NotificationType.BOOKING_ACCEPTED,
     title: 'Appointment scheduled',
-    body: `${user.firstName} ${user.lastName} scheduled a consultation for ${new Date(scheduledAt).toLocaleString()}.`,
+    body: `${user.firstName} ${user.lastName} scheduled a consultation for ${scheduledDate.toLocaleString()}.`,
     link: `/patient?tab=appointments&consultationId=${consultation.id}`,
     consultationId: consultation.id
   });
@@ -591,6 +737,9 @@ router.patch('/:id/reschedule', requireRole(CLINICIAN_MANAGER_ROLES), async (req
     const next = new Date(newScheduledAt);
     if (Number.isNaN(next.getTime())) {
       return res.status(400).json({ error: 'newScheduledAt is not a valid date' });
+    }
+    if (next.getTime() < Date.now() - 60_000) {
+      return res.status(400).json({ error: 'Cannot reschedule to a past date/time. Please select a valid future date and time.' });
     }
     const consultation = await prisma.consultation.findUnique({
       where: { id },

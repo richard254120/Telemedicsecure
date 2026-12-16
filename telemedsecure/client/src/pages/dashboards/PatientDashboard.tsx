@@ -123,7 +123,7 @@ export default function PatientDashboard() {
   const [paymentMethod, setPaymentMethod] = useState<'CREDIT_CARD' | 'HSA_FSA' | 'MPESA'>('CREDIT_CARD');
   const [payingSubmitting, setPayingSubmitting] = useState(false);
 
-  // Booking Form State
+  // Triage request (nurse-first) form state
   const [doctorsList, setDoctorsList] = useState<any[]>([]);
   const [bookDoctorId, setBookDoctorId] = useState('');
   const [bookDate, setBookDate] = useState('');
@@ -131,6 +131,10 @@ export default function PatientDashboard() {
   const [bookReason, setBookReason] = useState('General Telehealth Consultation');
   const [bookSymptoms, setBookSymptoms] = useState('');
   const [bookNotes, setBookNotes] = useState('');
+  const [bookBp, setBookBp] = useState('');
+  const [bookHeartRate, setBookHeartRate] = useState('');
+  const [bookTemp, setBookTemp] = useState('');
+  const [bookSpo2, setBookSpo2] = useState('');
   const [bookingSubmitting, setBookingSubmitting] = useState(false);
 
   // Dynamically resolve attending physician name from active appointments or registered doctors
@@ -434,38 +438,61 @@ export default function PatientDashboard() {
 
   const handleBookConsultation = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!bookDoctorId || !bookDate || !bookTime) {
-      setActionMessage('Please select a doctor, appointment date, and time.');
+    if (!bookReason.trim()) {
+      setActionMessage('Please describe your reason for visit / main symptom.');
+      return;
+    }
+
+    let preferredAt: string | undefined = undefined;
+    if (bookDate && bookTime) {
+      const when = new Date(`${bookDate}T${bookTime}:00`);
+      if (Number.isNaN(when.getTime())) {
+        setActionMessage('Invalid appointment date/time. Please select a valid date and time.');
+        return;
+      }
+      if (when.getTime() < Date.now() - 60_000) {
+        setActionMessage('Cannot select a past date/time. Please choose a valid future appointment time.');
+        return;
+      }
+      preferredAt = when.toISOString();
+    } else if (bookDate || bookTime) {
+      setActionMessage('Please select both date and time, or leave both empty.');
       return;
     }
 
     setBookingSubmitting(true);
     try {
       const headers = getAuthHeaders();
-      const scheduledAt = new Date(`${bookDate}T${bookTime}:00`).toISOString();
-
-      const res = await fetch(`${API_BASE}/consultations/book`, {
+      const res = await fetch(`${API_BASE}/consultations/triage-request`, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          doctorId: bookDoctorId,
-          scheduledAt,
           reason: bookReason,
           symptoms: bookSymptoms,
-          notes: bookNotes
+          notes: bookNotes,
+          preferredAt,
+          bloodPressure: bookBp || undefined,
+          heartRate: bookHeartRate || undefined,
+          temperature: bookTemp || undefined,
+          oxygenSat: bookSpo2 || undefined,
         })
       });
 
       const data = await res.json();
       if (res.ok) {
-        setActionMessage('Appointment successfully booked with your physician!');
+        setActionMessage(data.message || 'Your symptoms and vitals were sent to a nurse for review. A nurse will refer you to a doctor.');
         setShowBookModal(false);
         setBookSymptoms('');
         setBookNotes('');
+        setBookBp('');
+        setBookHeartRate('');
+        setBookTemp('');
+        setBookSpo2('');
+        setBookDate('');
         fetchPatientData();
-        setTimeout(() => setActionMessage(null), 5000);
+        setTimeout(() => setActionMessage(null), 6000);
       } else {
-        setActionMessage(data.error || 'Failed to book consultation');
+        setActionMessage(data.error || 'Failed to submit triage request');
       }
     } catch (e: any) {
       setActionMessage(`Error: ${e.message}`);
@@ -684,7 +711,7 @@ export default function PatientDashboard() {
         Care Chat{unreadChatCount > 0 ? ` (${unreadChatCount})` : ''}
       </Button>
       <Button variant="secondary" icon={Video} onClick={joinActiveCall}>Join Call</Button>
-      <Button variant="success" icon={PlusCircle} onClick={() => setShowBookModal(true)}>Book Consultation</Button>
+      <Button variant="success" icon={PlusCircle} onClick={() => setShowBookModal(true)}>Contact Nurse</Button>
     </>
   );
 
@@ -743,7 +770,7 @@ export default function PatientDashboard() {
                     : '—',
                   hint: nextAppointment
                     ? new Date(nextAppointment.scheduledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                    : 'Nothing booked',
+                    : 'No appointments yet',
                   icon: Calendar,
                   tone: 'text-cyan-300',
                   onClick: () => setActiveTab('appointments'),
@@ -820,17 +847,17 @@ export default function PatientDashboard() {
                         </Button>
                       )}
                       <Button variant="secondary" icon={PlusCircle} onClick={() => setShowBookModal(true)}>
-                        Book another
+                        Request triage again
                       </Button>
                     </div>
                   </div>
                 ) : (
                   <div className="py-4 text-center">
                     <Calendar className="mx-auto h-8 w-8 text-slate-600" />
-                    <p className="mt-2 text-xs font-semibold text-slate-300">Nothing booked</p>
+                    <p className="mt-2 text-xs font-semibold text-slate-300">No appointments yet</p>
                     <p className="text-[11px] text-slate-500">Book a consultation to see it here.</p>
                     <Button variant="secondary" icon={PlusCircle} onClick={() => setShowBookModal(true)}>
-                      Book consultation
+                      Contact nurse for triage
                     </Button>
                   </div>
                 )}
@@ -975,7 +1002,7 @@ export default function PatientDashboard() {
                 className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition flex items-center space-x-1.5 shadow-md shadow-emerald-600/20 self-start sm:self-auto"
               >
                 <PlusCircle className="w-3.5 h-3.5" />
-                <span>Book new consultation</span>
+                <span>Contact nurse (triage request)</span>
               </button>
             </div>
 
@@ -983,12 +1010,12 @@ export default function PatientDashboard() {
               <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center space-y-3">
                 <Calendar className="w-12 h-12 text-slate-600 mx-auto" />
                 <p className="text-sm font-semibold text-slate-300">No consultations on record</p>
-                <p className="text-xs text-slate-500">Book a visit and it will show up here with its status and join link.</p>
+                <p className="text-xs text-slate-500">Send your symptoms to a nurse first. After triage, the nurse will refer you to a doctor and your appointment will appear here.</p>
                 <button
                   onClick={() => setShowBookModal(true)}
                   className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition"
                 >
-                  Schedule your first appointment
+                  Contact a nurse for triage
                 </button>
               </div>
             ) : (
@@ -1002,7 +1029,7 @@ export default function PatientDashboard() {
                         onClick={() => setShowBookModal(true)}
                         className="font-semibold text-cyan-400 hover:text-cyan-300 hover:underline"
                       >
-                        Book one
+                        Contact nurse
                       </button>
                     </div>
                   ) : (
@@ -1309,8 +1336,11 @@ export default function PatientDashboard() {
                 <p className="text-sm text-slate-400">No prescriptions issued yet.</p>
               </div>
             ) : (
-              <div className="grid gap-4">
-                {prescriptions.map(rx => (
+              <div className="space-y-6">
+                {(() => {
+                  const pending = prescriptions.filter((rx: any) => rx.status === 'ISSUED');
+                  const finished = prescriptions.filter((rx: any) => rx.status !== 'ISSUED');
+                  const renderRx = (rx: any) => (
                   <div
                     key={rx.id}
                     className="p-6 rounded-3xl bg-slate-800/80 border border-slate-700/80 shadow-lg space-y-4"
@@ -1376,6 +1406,35 @@ export default function PatientDashboard() {
                           </div>
                         </div>
                       </div>
+
+                      {/* Pickup / pharmacy collection */}
+                      <div className="mt-3 p-3 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Drug Pickup (show this to pharmacist)</p>
+                          <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] font-mono font-bold">
+                            Pickup Code: RXPU-{String(rx.id).slice(0,8).toUpperCase()}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400">Choose a nearby hospital/pharmacy for collection, then present this code and your prescription ID.</p>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            defaultValue={localStorage.getItem(`pickup_pref_${rx.id}`) || ''}
+                            onBlur={(e) => { localStorage.setItem(`pickup_pref_${rx.id}`, e.target.value); }}
+                            placeholder="Preferred pharmacy/hospital name (e.g. Meru University Hospital Pharmacy)"
+                            className="flex-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs focus:outline-none focus:border-cyan-500"
+                          />
+                          <a
+                            href={`https://www.google.com/maps/search/pharmacy+or+hospital+near+me`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-3 py-2 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 text-xs font-semibold text-center"
+                          >
+                            Find nearby pharmacy/map
+                          </a>
+                        </div>
+                        <p className="text-[10px] text-slate-500">Tip: open the map, pick a nearby pharmacy/hospital, then type its name here for your reference.</p>
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -1405,7 +1464,39 @@ export default function PatientDashboard() {
                     {/* This prescription's own Stage 1 → Last clinical & cryptographic trail */}
                     <PrescriptionAuditTrail stages={rx.auditStages} events={rx.auditHistory} />
                   </div>
-                ))}
+                  );
+                  return (
+                    <>
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-sm font-bold text-amber-300 flex items-center gap-2">
+                            <Clock className="w-4 h-4" /> Pending treatments (not dispensed yet)
+                          </h3>
+                          <span className="text-[11px] text-slate-400">{pending.length} pending</span>
+                        </div>
+                        {pending.length === 0 ? (
+                          <div className="p-4 rounded-2xl bg-slate-900/40 border border-slate-800 text-xs text-slate-500">No pending treatments. Issued prescriptions waiting for pharmacy pickup will appear here.</div>
+                        ) : (
+                          <div className="grid gap-4">{pending.map(renderRx)}</div>
+                        )}
+                      </div>
+
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-sm font-bold text-emerald-300 flex items-center gap-2">
+                            <CheckCircle2 className="w-4 h-4" /> Finished treatments (dispensed / closed)
+                          </h3>
+                          <span className="text-[11px] text-slate-400">{finished.length} finished</span>
+                        </div>
+                        {finished.length === 0 ? (
+                          <div className="p-4 rounded-2xl bg-slate-900/40 border border-slate-800 text-xs text-slate-500">No finished treatments yet.</div>
+                        ) : (
+                          <div className="grid gap-4">{finished.map(renderRx)}</div>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
             )}
 
@@ -2060,18 +2151,18 @@ export default function PatientDashboard() {
         </div>
       )}
 
-      {/* Patient Appointment Booking & Clinical Intake Modal */}
+      {/* Patient Nurse Triage Request Modal (nurse-first workflow) */}
       {showBookModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
           <div className="relative w-full max-w-lg bg-slate-900 border border-slate-700/80 rounded-3xl shadow-2xl overflow-hidden my-8 p-6 sm:p-8 space-y-6 animate-fadeIn">
             <div className="flex items-center justify-between border-b border-slate-800 pb-4">
               <div className="flex items-center space-x-3">
                 <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-                  <Calendar className="w-5 h-5" />
+                  <HeartPulse className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-white">Book Telemedicine Consultation</h3>
-                  <p className="text-xs text-slate-400">Select physician and complete clinical intake</p>
+                  <h3 className="text-base font-bold text-white">Contact Nurse for Triage</h3>
+                  <p className="text-xs text-slate-400">Send symptoms & vitals to a nurse — they will review and refer you to a doctor</p>
                 </div>
               </div>
               <button
@@ -2082,60 +2173,14 @@ export default function PatientDashboard() {
               </button>
             </div>
 
+            <div className="p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/20 text-[11px] text-cyan-200/90">
+              <span className="font-semibold text-cyan-300">How it works:</span> Submit your symptoms and any vitals you know. A nurse will review/correct them and refer you to the right doctor. You do not pick a doctor directly.
+            </div>
+
             <form onSubmit={handleBookConsultation} className="space-y-4">
-              {/* Doctor Selector */}
               <div>
                 <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
-                  Choose Attending Physician *
-                </label>
-                <select
-                  value={bookDoctorId}
-                  onChange={e => setBookDoctorId(e.target.value)}
-                  required
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs font-semibold focus:outline-none focus:border-emerald-500"
-                >
-                  <option value="">Select a physician...</option>
-                  {doctorsList.map(doc => (
-                    <option key={doc.id} value={doc.id}>
-                      Dr. {doc.firstName} {doc.lastName} — {doc.specialty || 'General Practice'} ({doc.medicalLicenseNo || 'NPI-Verified'})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Date & Time Grid */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
-                    Appointment Date *
-                  </label>
-                  <input
-                    type="date"
-                    value={bookDate}
-                    onChange={e => setBookDate(e.target.value)}
-                    required
-                    min={new Date().toISOString().split('T')[0]}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
-                    Session Time *
-                  </label>
-                  <input
-                    type="time"
-                    value={bookTime}
-                    onChange={e => setBookTime(e.target.value)}
-                    required
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-              </div>
-
-              {/* Reason for Visit */}
-              <div>
-                <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
-                  Reason for Visit *
+                  Reason for Visit / Chief Complaint *
                 </label>
                 <select
                   value={bookReason}
@@ -2151,30 +2196,75 @@ export default function PatientDashboard() {
                 </select>
               </div>
 
-              {/* Chief Complaints / Symptoms */}
               <div>
                 <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
-                  Primary Symptoms & Duration
+                  Primary Symptoms & Duration *
                 </label>
                 <input
                   type="text"
                   value={bookSymptoms}
                   onChange={e => setBookSymptoms(e.target.value)}
                   placeholder="e.g. Mild chest tightness, headache for 2 days"
+                  required
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                 />
               </div>
 
-              {/* Intake Notes */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">Blood Pressure (optional)</label>
+                  <input type="text" value={bookBp} onChange={e => setBookBp(e.target.value)} placeholder="e.g. 120/80" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">Heart Rate (bpm)</label>
+                  <input type="number" value={bookHeartRate} onChange={e => setBookHeartRate(e.target.value)} placeholder="e.g. 78" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">Temperature (°C)</label>
+                  <input type="number" step="0.1" value={bookTemp} onChange={e => setBookTemp(e.target.value)} placeholder="e.g. 36.8" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">SpO2 (%)</label>
+                  <input type="number" step="0.1" value={bookSpo2} onChange={e => setBookSpo2(e.target.value)} placeholder="e.g. 98" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
+                    Preferred Date (optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={bookDate}
+                    onChange={e => setBookDate(e.target.value)}
+                    min={new Date().toISOString().split('T')[0]}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
+                    Preferred Time (optional)
+                  </label>
+                  <input
+                    type="time"
+                    value={bookTime}
+                    onChange={e => setBookTime(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+              <p className="text-[10px] text-slate-500 -mt-2">If you choose a time, it must be a valid future time (past dates/times are rejected).</p>
+
               <div>
                 <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
-                  Pre-Consultation Clinical Intake Notes (Encrypted)
+                  Extra Notes for Nurse (Encrypted)
                 </label>
                 <textarea
                   rows={3}
                   value={bookNotes}
                   onChange={e => setBookNotes(e.target.value)}
-                  placeholder="Any current medications, known drug allergies, or clinical history for your doctor..."
+                  placeholder="Current medications, allergies, or anything the nurse should know..."
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                 />
               </div>
@@ -2192,8 +2282,8 @@ export default function PatientDashboard() {
                   disabled={bookingSubmitting}
                   className="w-2/3 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs transition shadow-lg shadow-emerald-600/30 flex items-center justify-center space-x-1.5"
                 >
-                  <Calendar className="w-3.5 h-3.5" />
-                  <span>{bookingSubmitting ? 'Confirming Booking...' : 'Confirm Appointment'}</span>
+                  <HeartPulse className="w-3.5 h-3.5" />
+                  <span>{bookingSubmitting ? 'Sending to Nurse...' : 'Send to Nurse for Triage'}</span>
                 </button>
               </div>
             </form>

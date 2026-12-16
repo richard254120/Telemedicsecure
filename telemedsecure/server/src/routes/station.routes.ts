@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
-import { PrismaClient, Role, LabOrderStatus, RadiologyStatus, TriageStatus, CarePlanStatus, PrescriptionStatus } from '@prisma/client';
+import { PrismaClient, Role, LabOrderStatus, RadiologyStatus, TriageStatus, CarePlanStatus, PrescriptionStatus, NotificationType, ConsultationStatus } from '@prisma/client';
+import { notify } from '../services/notification.service';
 import { requireAuth, requireRole } from '../middlewares/auth';
 import { createChainedAuditEvent } from '../services/audit.service';
 
@@ -546,6 +547,131 @@ router.post('/triage/assess', requireRole([Role.TRIAGE_OFFICER, Role.NURSE, Role
     res.status(201).json({ message: 'Triage assessment posted to clinical queue', triage });
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to record triage assessment', details: err.message });
+  }
+});
+
+/**
+ * POST /api/v1/stations/triage/:id/refer
+ * Nurse/triage officer confirms vitals and refers the patient to a doctor.
+ */
+router.post('/triage/:id/refer', requireRole([Role.TRIAGE_OFFICER, Role.NURSE, Role.ADMIN]), async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user;
+    const triageId = String(req.params.id);
+    const { doctorId, scheduledAt, notes, esiScore, chiefComplaint, heartRate, bloodPressure, respiratoryRate, temperature, oxygenSat } = req.body || {};
+
+    if (!doctorId || !scheduledAt) {
+      return res.status(400).json({ error: 'doctorId and scheduledAt are required to refer a patient to a doctor.' });
+    }
+    const scheduledDate = new Date(scheduledAt);
+    if (Number.isNaN(scheduledDate.getTime())) {
+      return res.status(400).json({ error: 'Invalid appointment date/time.' });
+    }
+    if (scheduledDate.getTime() < Date.now() - 60_000) {
+      return res.status(400).json({ error: 'Cannot schedule referral in the past. Please select a valid future date/time.' });
+    }
+
+    const triage = await prisma.triageAssessment.findUnique({
+      where: { id: triageId },
+      include: { patient: { select: { id: true, firstName: true, lastName: true } } }
+    });
+    if (!triage) return res.status(404).json({ error: 'Triage request not found.' });
+    if (triage.consultationId) {
+      return res.status(409).json({ error: 'This triage request has already been referred to a doctor.' });
+    }
+
+    const doctor = await prisma.user.findFirst({ where: { id: doctorId, role: Role.DOCTOR, isActive: true }, select: { id: true, firstName: true, lastName: true } });
+    if (!doctor) return res.status(400).json({ error: 'Selected doctor was not found or is inactive.' });
+
+    let parsedNotes: any = {};
+    try { parsedNotes = triage.acuityNotes ? JSON.parse(triage.acuityNotes) : {}; } catch { parsedNotes = { notes: triage.acuityNotes }; }
+    parsedNotes.referral = {
+      referredBy: user.id,
+      referredByName: `${user.firstName} ${user.lastName}`,
+      doctorId,
+      scheduledAt: scheduledDate.toISOString(),
+      notes: notes || null,
+      referredAt: new Date().toISOString(),
+    };
+
+    const consultation = await prisma.consultation.create({
+      data: {
+        patientId: triage.patientId,
+        doctorId,
+        status: ConsultationStatus.PENDING,
+        scheduledAt: scheduledDate,
+      }
+    });
+
+    // Auto-create pre-consultation invoice (payment required before consultation)
+    try {
+      const existingInv = await prisma.invoice.findFirst({ where: { consultationId: consultation.id } });
+      if (!existingInv) {
+        const invoiceNumber = `INV-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+        await prisma.invoice.create({
+          data: {
+            invoiceNumber,
+            patientId: triage.patientId,
+            consultationId: consultation.id,
+            totalAmount: 50,
+            insuranceCovered: 0,
+            patientDue: 50,
+            status: 'PENDING' as any,
+            dueDate: scheduledDate,
+            notes: 'Pre-consultation telemedicine fee (payment required before doctor consultation)',
+            items: { create: [{ serviceType: 'CONSULTATION', cptCode: '99213', description: 'Telemedicine consultation (prepaid before appointment)', quantity: 1, unitPrice: 50, totalPrice: 50 }] }
+          }
+        });
+      }
+    } catch (e) { console.error('Failed to auto-create consultation invoice:', e); }
+
+    const updatedTriage = await prisma.triageAssessment.update({
+      where: { id: triageId },
+      data: {
+        consultationId: consultation.id,
+        officerId: user.id,
+        esiScore: esiScore !== undefined && esiScore !== '' ? Number(esiScore) : triage.esiScore,
+        chiefComplaint: chiefComplaint ? String(chiefComplaint) : triage.chiefComplaint,
+        heartRate: heartRate !== undefined && heartRate !== '' ? Number(heartRate) : triage.heartRate,
+        bloodPressure: bloodPressure ? String(bloodPressure) : triage.bloodPressure,
+        respiratoryRate: respiratoryRate !== undefined && respiratoryRate !== '' ? Number(respiratoryRate) : triage.respiratoryRate,
+        temperature: temperature !== undefined && temperature !== '' ? Number(temperature) : triage.temperature,
+        oxygenSat: oxygenSat !== undefined && oxygenSat !== '' ? Number(oxygenSat) : triage.oxygenSat,
+        acuityNotes: JSON.stringify(parsedNotes),
+        status: TriageStatus.TRIAGED,
+      },
+      include: { patient: { select: { id: true, firstName: true, lastName: true, email: true } } }
+    });
+
+    await createChainedAuditEvent({
+      action: 'TRIAGE_REFERRED_TO_DOCTOR',
+      resource: `TriageAssessment:${triage.id}`,
+      userId: user.id,
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+      details: { triageId, consultationId: consultation.id, doctorId, patientId: triage.patientId }
+    });
+
+    await notify({
+      userId: triage.patientId,
+      type: NotificationType.BOOKING_ACCEPTED,
+      title: 'Nurse referred you to a doctor',
+      body: `${user.firstName} ${user.lastName} reviewed your vitals/symptoms and referred you to Dr. ${doctor.firstName} ${doctor.lastName} for ${scheduledDate.toLocaleString()}.`,
+      link: `/patient?tab=appointments&consultationId=${consultation.id}`,
+      consultationId: consultation.id,
+    });
+    await notify({
+      userId: doctorId,
+      type: NotificationType.BOOKING_CREATED,
+      title: 'New referred consultation',
+      body: `Nurse ${user.firstName} ${user.lastName} referred ${triage.patient.firstName} ${triage.patient.lastName} to you after triage (${triage.triageNumber}).`,
+      link: `/doctor?tab=consultations&consultationId=${consultation.id}`,
+      consultationId: consultation.id,
+    });
+
+    res.status(201).json({ message: 'Patient referred to doctor successfully.', triage: updatedTriage, consultation });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to refer patient to doctor', details: err.message });
   }
 });
 

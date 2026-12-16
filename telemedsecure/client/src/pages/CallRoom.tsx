@@ -598,6 +598,11 @@ export default function CallRoom() {
       handleEndCall(false);
     });
 
+    // Server blocks start when pre-consultation payment is unpaid
+    s.on('consultation-payment-required', (data: any) => {
+      alert(data?.message || 'Payment is required before this consultation can start. Please pay the consultation invoice first.');
+    });
+
     return () => {
       cancelled = true;
       if (retryOfferInterval) {

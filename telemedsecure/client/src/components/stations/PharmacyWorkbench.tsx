@@ -531,6 +531,10 @@ export default function PharmacyWorkbench() {
                               </span>
                             )}
                           </div>
+                          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                            <span className="px-2 py-0.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 font-mono font-bold">Pickup Code: RXPU-{String(rx.id).slice(0,8).toUpperCase()}</span>
+                            <span className="text-slate-500">Patient shows this code at pickup.</span>
+                          </div>
                         </div>
 
                         {/* Right actions */}
@@ -805,6 +809,9 @@ export default function PharmacyWorkbench() {
                 </span>
                 ?
               </p>
+              <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200">
+                <span className="font-bold">Pickup Code:</span> <span className="font-mono">RXPU-{String(dispenseTarget.id).slice(0,8).toUpperCase()}</span> — confirm this code with the patient before handing over drugs.
+              </div>
               <div className="rounded-xl bg-slate-800/60 p-3 space-y-1.5 text-xs">
                 {dispenseTarget.items.map((item, i) => (
                   <div key={i} className="flex items-center gap-2">
