@@ -46,7 +46,8 @@ const STAGE_LABEL: Record<number, string> = {
   4: 'Prescribed',
   5: 'Signed',
   6: 'Dispensed',
-  7: 'Revoked',
+  7: 'Picked Up',
+  8: 'Revoked',
 };
 
 export const PrescriptionAuditTrail: React.FC<PrescriptionAuditTrailProps> = ({ stages, events }) => {

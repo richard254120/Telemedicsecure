@@ -37,7 +37,11 @@ import {
   Ban,
   Flame,
   HeartPulse,
-  Activity
+  Activity,
+  MapPin,
+  Building2,
+  Phone,
+  Search
 } from 'lucide-react';
 import { PrescriptionDocumentModal } from '../../components/PrescriptionDocumentModal';
 import { PrescriptionAuditTrail } from '../../components/PrescriptionAuditTrail';
@@ -125,6 +129,16 @@ export default function PatientDashboard() {
 
   // Triage request (nurse-first) form state
   const [doctorsList, setDoctorsList] = useState<any[]>([]);
+  const [nursesList, setNursesList] = useState<any[]>([]);
+  const [remoteNurseId, setRemoteNurseId] = useState('');
+  const [remoteBpSys, setRemoteBpSys] = useState('120');
+  const [remoteBpDia, setRemoteBpDia] = useState('80');
+  const [remoteHr, setRemoteHr] = useState('75');
+  const [remoteSpo2, setRemoteSpo2] = useState('98');
+  const [remoteTemp, setRemoteTemp] = useState('36.8');
+  const [remoteRespRate, setRemoteRespRate] = useState('16');
+  const [remoteSymptoms, setRemoteSymptoms] = useState('');
+  const [remoteSubmitBusy, setRemoteSubmitBusy] = useState(false);
   const [bookDoctorId, setBookDoctorId] = useState('');
   const [bookDate, setBookDate] = useState('');
   const [bookTime, setBookTime] = useState('10:00');
@@ -135,7 +149,34 @@ export default function PatientDashboard() {
   const [bookHeartRate, setBookHeartRate] = useState('');
   const [bookTemp, setBookTemp] = useState('');
   const [bookSpo2, setBookSpo2] = useState('');
+  const [bookPayNow, setBookPayNow] = useState(true);
+  const [bookPaymentMethod, setBookPaymentMethod] = useState<'MPESA' | 'CREDIT_CARD' | 'HSA_FSA'>('MPESA');
+  const [bookPayAccount, setBookPayAccount] = useState('');
   const [bookingSubmitting, setBookingSubmitting] = useState(false);
+
+  // Nearby Chemist / Hospital Pickup State
+  const [nearbyPharmacies, setNearbyPharmacies] = useState<any[]>([]);
+  const [pharmacyCounties, setPharmacyCounties] = useState<string[]>([]);
+  const [pharmacyAreas, setPharmacyAreas] = useState<string[]>([]);
+  const [pickupCounty, setPickupCounty] = useState('all');
+  const [pickupArea, setPickupArea] = useState('all');
+  const [pickupTypeFilter, setPickupTypeFilter] = useState<'ALL' | 'CHEMIST' | 'HOSPITAL'>('ALL');
+  const [pickupSearch, setPickupSearch] = useState('');
+  const [activePickupRxId, setActivePickupRxId] = useState<string>('');
+  const [pickupAssignBusy, setPickupAssignBusy] = useState<string | null>(null);
+  const [confirmingPickupId, setConfirmingPickupId] = useState<string | null>(null);
+  const [bookCounty, setBookCounty] = useState('Nairobi');
+  const [bookArea, setBookArea] = useState('');
+
+  const CONSULTATION_FEES_KSH: Record<string, number> = {
+    'General Telehealth Consultation': 1500,
+    'Cardiology Follow-Up': 2500,
+    'Prescription Refill Review': 1000,
+    'Dermatology Assessment': 2000,
+    'Mental Health & Behavioral Therapy': 2200,
+    'Urgent Care Symptom Evaluation': 2500,
+  };
+  const selectedConsultationFee = CONSULTATION_FEES_KSH[bookReason] ?? 1500;
 
   // Dynamically resolve attending physician name from active appointments or registered doctors
   const attendingDoctorName = useMemo(() => {
@@ -152,7 +193,9 @@ export default function PatientDashboard() {
   useEffect(() => {
     fetchPatientData();
     fetchDoctors();
+    fetchNurses();
     fetchCareAccess();
+    fetchNearbyPharmacies();
   }, [user]);
 
   // Real-time background WebSocket listener for Patient <-> Doctor <-> Nurse communication
@@ -229,6 +272,138 @@ export default function PatientDashboard() {
     }
   };
 
+  const fetchNearbyPharmacies = async () => {
+    try {
+      const headers = getAuthHeaders();
+      const res = await fetch(`${API_BASE}/prescriptions/nearby-pharmacies`, { headers });
+      if (res.ok) {
+        const data = await res.json();
+        setNearbyPharmacies(Array.isArray(data.facilities) ? data.facilities : []);
+        setPharmacyCounties(Array.isArray(data.counties) ? data.counties : []);
+        setPharmacyAreas(Array.isArray(data.areas) ? data.areas : []);
+      }
+    } catch (e) {
+      console.error('Failed to load nearby chemists/hospitals', e);
+    }
+  };
+
+  const parsePickupInfo = (statusReason?: string | null) => {
+    if (!statusReason || !statusReason.startsWith('PICKUP_JSON:')) return null;
+    try {
+      return JSON.parse(statusReason.slice('PICKUP_JSON:'.length));
+    } catch {
+      return null;
+    }
+  };
+
+  const handleSelectPickupFacility = async (facilityId: string, prescriptionId?: string) => {
+    const targetRxId =
+      prescriptionId ||
+      activePickupRxId ||
+      prescriptions.find((r) => r.status === 'ISSUED')?.id ||
+      '';
+    if (!targetRxId) {
+      setActionMessage('You do not have an active ISSUED prescription to assign a pickup chemist/hospital.');
+      return;
+    }
+    setPickupAssignBusy(facilityId);
+    try {
+      const data = await apiPost<{ message?: string; prescription?: any }>(
+        getAuthHeaders,
+        `/prescriptions/${targetRxId}/pickup-location`,
+        { facilityId, area: pickupArea !== 'all' ? pickupArea : undefined },
+        'Failed to assign pickup chemist/hospital'
+      );
+      setActionMessage(data.message || 'Pickup chemist/hospital confirmed.');
+      setActivePickupRxId('');
+      fetchPatientData();
+    } catch (err) {
+      setActionMessage(errorMessage(err, 'Failed to assign pickup chemist/hospital'));
+    } finally {
+      setPickupAssignBusy(null);
+    }
+  };
+
+  const handleConfirmDrugPickup = async (prescriptionId: string, pickedUp: boolean) => {
+    setConfirmingPickupId(prescriptionId);
+    try {
+      const data = await apiPost<{ message?: string }>(
+        getAuthHeaders,
+        `/prescriptions/${prescriptionId}/confirm-pickup`,
+        { pickedUp },
+        'Failed to confirm drug pickup'
+      );
+      setActionMessage(data.message || (pickedUp ? 'Drug pickup confirmed.' : 'Reported not yet picked up.'));
+      fetchPatientData();
+    } catch (err) {
+      setActionMessage(errorMessage(err, 'Failed to confirm drug pickup'));
+    } finally {
+      setConfirmingPickupId(null);
+    }
+  };
+
+  const filteredPharmacies = useMemo(() => {
+    return nearbyPharmacies.filter((f) => {
+      if (pickupTypeFilter !== 'ALL' && f.type !== pickupTypeFilter) return false;
+      if (pickupCounty !== 'all' && f.county !== pickupCounty) return false;
+      if (pickupArea !== 'all' && f.area !== pickupArea) return false;
+      if (pickupSearch.trim()) {
+        const q = pickupSearch.trim().toLowerCase();
+        const hay = `${f.name} ${f.area} ${f.county} ${f.address}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [nearbyPharmacies, pickupTypeFilter, pickupCounty, pickupArea, pickupSearch]);
+
+  const fetchNurses = async () => {
+    try {
+      const headers = getAuthHeaders();
+      const res = await fetch(`${API_BASE}/vital-signs/nurses`, { headers });
+      if (res.ok) {
+        const data = await res.json();
+        setNursesList(Array.isArray(data) ? data : []);
+      }
+    } catch (e) {
+      console.error('Failed to load nurses list', e);
+    }
+  };
+
+  const handleSubmitRemoteVitals = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!remoteNurseId) {
+      setActionMessage('Please choose a nurse to review and sign your signs & vitals.');
+      return;
+    }
+    setRemoteSubmitBusy(true);
+    try {
+      const data = await apiPost<{ message?: string }>(
+        getAuthHeaders,
+        '/vital-signs/patient-submit',
+        {
+          nurseId: remoteNurseId,
+          vitals: {
+            bpSystolic: Number(remoteBpSys),
+            bpDiastolic: Number(remoteBpDia),
+            heartRate: Number(remoteHr),
+            spO2: Number(remoteSpo2),
+            temp: Number(remoteTemp),
+            respRate: Number(remoteRespRate),
+            symptoms: remoteSymptoms.trim(),
+          },
+        },
+        'Failed to submit remote signs & vitals'
+      );
+      setActionMessage(data.message || 'Remote signs & vitals sent to your chosen nurse for professional signature.');
+      setRemoteSymptoms('');
+      fetchPatientData();
+    } catch (err) {
+      setActionMessage(errorMessage(err, 'Failed to submit remote signs & vitals'));
+    } finally {
+      setRemoteSubmitBusy(false);
+    }
+  };
+
   const fetchCareAccess = async () => {
     if (!user?.id) return;
     try {
@@ -247,7 +422,16 @@ export default function PatientDashboard() {
     }
   };
 
+  const signedVitals = useMemo(
+    () => myVitals.filter((v) => Boolean(v.signed || v.nurseSignature?.signed || v.sentToPatientAt)),
+    [myVitals]
+  );
+
   const handleShareVitalsWithDoctor = async () => {
+    if (signedVitals.length === 0) {
+      setActionMessage('Your vitals must be professionally signed by a nurse before sending them to a doctor.');
+      return;
+    }
     const targetDocId = vitalsDoctorId;
     if (!targetDocId) {
       setActionMessage('Please choose your preferred doctor first.');
@@ -434,6 +618,22 @@ export default function PatientDashboard() {
     } finally {
       setPayingSubmitting(false);
     }
+  };
+
+  const getLocalTodayStr = () => {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const getMinTimeForSelectedDate = (dateStr: string) => {
+    if (!dateStr || dateStr !== getLocalTodayStr()) return undefined;
+    const ahead = new Date(Date.now() + 60_000);
+    const hh = String(ahead.getHours()).padStart(2, '0');
+    const mm = String(ahead.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
   };
 
   const handleBookConsultation = async (e: React.FormEvent) => {
@@ -1053,18 +1253,128 @@ export default function PatientDashboard() {
             <div>
               <h2 className="text-lg font-bold text-white flex items-center space-x-2">
                 <HeartPulse className="w-5 h-5 text-emerald-400" />
-                <span>Your Vital Signs & Preferred Doctor Sharing</span>
+                <span>Remote Signs, Vitals & Nurse Signature</span>
               </h2>
               <p className="text-xs text-slate-400">
-                View vital signs captured by your nurse, choose your preferred doctor to send them to, and issue the private key required for the doctor to unlock them.
+                Record your remote signs and vitals, choose a licensed nurse to review and sign them professionally, and then send your signed vitals to your preferred doctor.
               </p>
             </div>
 
-            {/* Choose Preferred Doctor & Send Vitals */}
+            {/* Step 1: Remote Patient Records Signs & Vitals and Chooses a Nurse */}
             <Panel
-              title="Send Vital Signs to Your Preferred Doctor"
+              title="1. Record Remote Signs & Vitals for Nurse Signature"
+              icon={HeartPulse}
+              description="Choose a verified nurse who will review and professionally sign your measurements before you send them to a doctor."
+            >
+              <form onSubmit={handleSubmitRemoteVitals} className="space-y-4">
+                <Field label="Choose Nurse to Sign Your Vitals" required>
+                  <select
+                    value={remoteNurseId}
+                    onChange={(e) => setRemoteNurseId(e.target.value)}
+                    required
+                    className={INPUT_CLASS}
+                  >
+                    <option value="">Select a nurse...</option>
+                    {nursesList.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        Nurse {n.firstName} {n.lastName}
+                        {n.specialty ? ` — ${n.specialty}` : ''}
+                        {n.medicalLicenseNo ? ` (${n.medicalLicenseNo})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                  <Field label="BP Systolic (mmHg)">
+                    <input
+                      type="number"
+                      required
+                      value={remoteBpSys}
+                      onChange={(e) => setRemoteBpSys(e.target.value)}
+                      className={`${INPUT_CLASS} font-mono`}
+                    />
+                  </Field>
+                  <Field label="BP Diastolic (mmHg)">
+                    <input
+                      type="number"
+                      required
+                      value={remoteBpDia}
+                      onChange={(e) => setRemoteBpDia(e.target.value)}
+                      className={`${INPUT_CLASS} font-mono`}
+                    />
+                  </Field>
+                  <Field label="Heart Rate (bpm)">
+                    <input
+                      type="number"
+                      required
+                      value={remoteHr}
+                      onChange={(e) => setRemoteHr(e.target.value)}
+                      className={`${INPUT_CLASS} font-mono`}
+                    />
+                  </Field>
+                  <Field label="SpO2 (%)">
+                    <input
+                      type="number"
+                      required
+                      value={remoteSpo2}
+                      onChange={(e) => setRemoteSpo2(e.target.value)}
+                      className={`${INPUT_CLASS} font-mono`}
+                    />
+                  </Field>
+                  <Field label="Temp (°C)">
+                    <input
+                      type="number"
+                      step="0.1"
+                      required
+                      value={remoteTemp}
+                      onChange={(e) => setRemoteTemp(e.target.value)}
+                      className={`${INPUT_CLASS} font-mono`}
+                    />
+                  </Field>
+                  <Field label="Resp. Rate (/min)">
+                    <input
+                      type="number"
+                      required
+                      value={remoteRespRate}
+                      onChange={(e) => setRemoteRespRate(e.target.value)}
+                      className={`${INPUT_CLASS} font-mono`}
+                    />
+                  </Field>
+                </div>
+
+                <Field label="Signs, Symptoms & Clinical Notes">
+                  <textarea
+                    rows={2}
+                    value={remoteSymptoms}
+                    onChange={(e) => setRemoteSymptoms(e.target.value)}
+                    placeholder="Describe any symptoms or signs (e.g., mild fever since morning, dry cough, dizziness)..."
+                    className={`${INPUT_CLASS} resize-y`}
+                  />
+                </Field>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    icon={Send}
+                    busy={remoteSubmitBusy}
+                    disabled={!remoteNurseId || remoteSubmitBusy}
+                  >
+                    Send Signs & Vitals to Chosen Nurse
+                  </Button>
+                  {nursesList.length === 0 && (
+                    <span className="text-xs text-amber-400">No active nurses found in directory yet.</span>
+                  )}
+                </div>
+              </form>
+            </Panel>
+
+            {/* Step 2: Choose Preferred Doctor & Send Nurse-Signed Vitals */}
+            <Panel
+              title="2. Send Nurse-Signed Vitals to Your Preferred Doctor"
               icon={Send}
-              description="Select the doctor who should receive your vital signs. They will only be able to view them after you give them the generated access key."
+              description="Once your chosen nurse professionally signs your vitals, select your doctor and generate the access key."
             >
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                 <Field label="Preferred Doctor" className="sm:col-span-2">
@@ -1103,13 +1413,15 @@ export default function PatientDashboard() {
                   icon={KeyRound}
                   onClick={handleShareVitalsWithDoctor}
                   busy={vitalsShareBusy}
-                  disabled={myVitals.length === 0 || !vitalsDoctorId}
+                  disabled={signedVitals.length === 0 || !vitalsDoctorId}
                 >
-                  Send Vitals & Generate Key
+                  Send Signed Vitals & Generate Key
                 </Button>
-                {myVitals.length === 0 && (
+                {signedVitals.length === 0 && (
                   <span className="text-xs text-amber-400">
-                    Waiting for your nurse to capture and send vital signs to your portal.
+                    {myVitals.length === 0
+                      ? 'Record your signs & vitals above and choose a nurse to sign them first.'
+                      : 'Awaiting professional nurse signature before you can send vitals to a doctor.'}
                   </span>
                 )}
               </div>
@@ -1156,36 +1468,68 @@ export default function PatientDashboard() {
               )}
             </Panel>
 
-            {/* Received Vital Signs */}
+            {/* Received / Submitted Vital Signs */}
             <Panel
-              title="Vital Signs Received from Nurse"
+              title="Your Vital Signs & Nurse Signature Status"
               icon={Activity}
-              description="AES-256-GCM encrypted vital sign measurements sent to your portal."
+              description="AES-256-GCM encrypted vital sign measurements. Only nurse-signed records can be sent to a doctor."
             >
               {myVitals.length === 0 ? (
                 <EmptyState
                   icon={HeartPulse}
-                  title="No vital signs received yet"
-                  description="Once a nurse captures your vital signs and sends them back to you, they will appear here."
+                  title="No vital signs recorded yet"
+                  description="Record your remote signs & vitals above and choose a nurse to sign them professionally."
                 />
               ) : (
                 <div className="grid gap-3">
-                  {myVitals.map((item) => (
-                    <div
-                      key={item.id}
-                      className="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-3"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <Badge tone="success">Received from Nurse</Badge>
-                          <span className="text-xs text-slate-300 font-semibold">
-                            {item.capturedBy ? `${item.capturedBy.firstName} ${item.capturedBy.lastName}` : 'Clinical Nurse'}
+                  {myVitals.map((item) => {
+                    const isSigned = Boolean(item.signed || item.nurseSignature?.signed || item.sentToPatientAt);
+                    const sig = item.nurseSignature;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`p-4 rounded-2xl border space-y-3 ${
+                          isSigned
+                            ? 'bg-slate-900/70 border-emerald-500/30'
+                            : 'bg-slate-900/70 border-amber-500/30'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge tone={isSigned ? 'success' : 'warning'}>
+                              {isSigned ? 'Professionally Signed by Nurse' : 'Pending Nurse Signature'}
+                            </Badge>
+                            <span className="text-xs text-slate-300 font-semibold">
+                              {sig?.nurseName
+                                ? `Nurse ${sig.nurseName}${sig.licenseNo ? ` (${sig.licenseNo})` : ''}`
+                                : item.capturedBy
+                                  ? `Nurse ${item.capturedBy.firstName} ${item.capturedBy.lastName}`
+                                  : item.vitals?.assignedNurseName || 'Assigned Nurse'}
+                            </span>
+                            {sig?.signatureHash && (
+                              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+                                Sig #{sig.signatureHash}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-slate-400 font-mono">
+                            {new Date(sig?.signedAt || item.sentToPatientAt || item.createdAt).toLocaleString()}
                           </span>
                         </div>
-                        <span className="text-[11px] text-slate-400 font-mono">
-                          {new Date(item.sentToPatientAt || item.createdAt).toLocaleString()}
-                        </span>
-                      </div>
+
+                        {item.vitals?.symptoms && (
+                          <div className="text-xs text-slate-300 bg-slate-800/50 border border-slate-700/50 rounded-xl px-3 py-2">
+                            <span className="text-slate-400 font-semibold">Reported Signs/Symptoms: </span>
+                            {item.vitals.symptoms}
+                          </div>
+                        )}
+
+                        {sig?.clinicalNote && (
+                          <div className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-2">
+                            <span className="font-semibold">Nurse Verification Note: </span>
+                            {sig.clinicalNote}
+                          </div>
+                        )}
 
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                         <div className="p-3 rounded-xl bg-slate-800/70 border border-slate-700/60">
@@ -1214,7 +1558,8 @@ export default function PatientDashboard() {
                         </div>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </Panel>
@@ -1315,11 +1660,11 @@ export default function PatientDashboard() {
 
         {/* Tab 3: Prescriptions */}
         {activeTab === 'prescriptions' && (
-          <div className="space-y-4">
+          <div className="space-y-6">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-bold text-white flex items-center space-x-2">
                 <Pill className="w-5 h-5 text-cyan-400" />
-                <span>Ed25519 Digitally Signed Prescriptions</span>
+                <span>Ed25519 Digitally Signed Prescriptions & Nearby Pickup</span>
               </h2>
               <button
                 onClick={() => navigate('/prescriptions/verify')}
@@ -1329,6 +1674,156 @@ export default function PatientDashboard() {
                 <ExternalLink className="w-3.5 h-3.5" />
               </button>
             </div>
+
+            {/* Nearby Chemists & Hospitals Directory */}
+            <Panel
+              title="Nearby Chemists & Hospitals for Prescription Pickup"
+              icon={MapPin}
+              description="Choose your area to view accredited chemists and hospital pharmacies near you where you can pick up your signed prescriptions."
+            >
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <Field label="County (All 47)">
+                    <select
+                      value={pickupCounty}
+                      onChange={(e) => {
+                        setPickupCounty(e.target.value);
+                        setPickupArea('all');
+                      }}
+                      className={INPUT_CLASS}
+                    >
+                      <option value="all">All 47 Counties</option>
+                      {pharmacyCounties.map((county) => (
+                        <option key={county} value={county}>
+                          {county}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Your Area / Town">
+                    <select
+                      value={pickupArea}
+                      onChange={(e) => setPickupArea(e.target.value)}
+                      className={INPUT_CLASS}
+                    >
+                      <option value="all">All Areas</option>
+                      {(pickupCounty === 'all'
+                        ? pharmacyAreas
+                        : Array.from(new Set(nearbyPharmacies.filter(p => p.county === pickupCounty).map(p => p.area)))
+                      ).map((area) => (
+                        <option key={area} value={area}>
+                          {area}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Facility Type">
+                    <select
+                      value={pickupTypeFilter}
+                      onChange={(e) => setPickupTypeFilter(e.target.value as 'ALL' | 'CHEMIST' | 'HOSPITAL')}
+                      className={INPUT_CLASS}
+                    >
+                      <option value="ALL">All Chemists & Hospitals</option>
+                      <option value="CHEMIST">Chemists Only</option>
+                      <option value="HOSPITAL">Hospitals Only</option>
+                    </select>
+                  </Field>
+                  <Field label="Search Name or Street">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={pickupSearch}
+                        onChange={(e) => setPickupSearch(e.target.value)}
+                        placeholder="e.g. Goodlife, Kilimani, Aga Khan..."
+                        className={`${INPUT_CLASS} pl-8`}
+                      />
+                    </div>
+                  </Field>
+                </div>
+
+                {prescriptions.some((r) => r.status === 'ISSUED') && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 bg-slate-900/70 border border-slate-700/70 rounded-xl px-3.5 py-2.5">
+                    <span className="font-semibold text-cyan-300">Assigning pickup for:</span>
+                    <select
+                      value={activePickupRxId || prescriptions.find((r) => r.status === 'ISSUED')?.id || ''}
+                      onChange={(e) => setActivePickupRxId(e.target.value)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-white text-xs font-mono"
+                    >
+                      {prescriptions
+                        .filter((r) => r.status === 'ISSUED')
+                        .map((r) => (
+                          <option key={r.id} value={r.id}>
+                            RX #{r.id.substring(0, 8)} — {r.items?.[0]?.medication || 'Prescription'}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-96 overflow-y-auto pr-1">
+                  {filteredPharmacies.map((facility) => {
+                    const hasIssuedRx = prescriptions.some((r) => r.status === 'ISSUED');
+                    return (
+                      <div
+                        key={facility.id}
+                        className="p-4 rounded-2xl bg-slate-900/80 border border-slate-700/80 hover:border-cyan-500/40 transition flex flex-col justify-between gap-3"
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Building2 className={`w-4 h-4 shrink-0 ${facility.type === 'HOSPITAL' ? 'text-emerald-400' : 'text-cyan-400'}`} />
+                              <span className="text-xs font-bold text-white truncate">{facility.name}</span>
+                            </div>
+                            <Badge tone={facility.type === 'HOSPITAL' ? 'success' : 'info'}>
+                              {facility.type}
+                            </Badge>
+                          </div>
+
+                          <p className="text-[11px] text-slate-300 flex items-center gap-1.5">
+                            <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span>{facility.area} ({facility.county}) • {facility.address}</span>
+                          </p>
+                          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
+                            <span className="flex items-center gap-1">
+                              <Clock className="w-3 h-3 text-emerald-400" />
+                              {facility.hours}
+                            </span>
+                            <span className="flex items-center gap-1 font-mono">
+                              <Phone className="w-3 h-3 text-cyan-400" />
+                              {facility.phone}
+                            </span>
+                            <span className="font-mono text-amber-300">~{facility.distanceKm} km away</span>
+                          </div>
+                          <div className="flex flex-wrap gap-1 pt-1">
+                            {facility.services?.map((svc: string) => (
+                              <span
+                                key={svc}
+                                className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300"
+                              >
+                                {svc}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="pt-1 flex justify-end">
+                          <Button
+                            variant="primary"
+                            icon={CheckCircle2}
+                            busy={pickupAssignBusy === facility.id}
+                            disabled={!hasIssuedRx || pickupAssignBusy !== null}
+                            onClick={() => handleSelectPickupFacility(facility.id)}
+                          >
+                            {hasIssuedRx ? 'Select for Pickup' : 'No Active Rx'}
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </Panel>
 
             {prescriptions.length === 0 ? (
               <div className="bg-slate-800/60 border border-slate-700/60 rounded-3xl p-8 text-center space-y-3">
@@ -1375,11 +1870,98 @@ export default function PatientDashboard() {
                       <p className="text-[11px] text-slate-400">
                         Prescribed by: {rx.doctor ? `Dr. ${rx.doctor.firstName} ${rx.doctor.lastName}` : 'Physician'} • {new Date(rx.createdAt).toLocaleDateString()}
                       </p>
-                      {rx.status === 'DISPENSED' && (
-                        <p className="text-[11px] text-emerald-300 font-semibold">
-                          Issued by Pharmacist: {rx.statusReason || 'Dispensed by pharmacy'} • {new Date(rx.updatedAt).toLocaleString()}
-                        </p>
-                      )}
+                      {(() => {
+                        const pickup = parsePickupInfo(rx.statusReason);
+                        const dispensedLabel = pickup?.dispensedNote || (!rx.statusReason?.startsWith('PICKUP_JSON:') ? rx.statusReason : 'Dispensed by pharmacist');
+                        return (
+                          <>
+                            {rx.status === 'DISPENSED' && (
+                              <p className="text-[11px] text-emerald-300 font-semibold">
+                                Issued by Pharmacist{pickup?.dispensedByName ? ` (${pickup.dispensedByName})` : ''}: {dispensedLabel} • {new Date(pickup?.dispensedAt || rx.updatedAt).toLocaleString()}
+                              </p>
+                            )}
+
+                            {pickup ? (
+                              <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
+                                    <span className="text-xs font-bold text-emerald-300">
+                                      {pickup.assignedByDoctor ? 'Doctor Assigned Pickup' : 'Pickup Assigned'}: {pickup.name} ({pickup.type})
+                                    </span>
+                                  </div>
+                                  <span className="text-xs font-mono font-black px-2.5 py-0.5 rounded-lg bg-emerald-600/30 border border-emerald-400/40 text-white">
+                                    Code: {pickup.pickupCode}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-slate-300">
+                                  {pickup.county ? `${pickup.county} County — ` : ''}{pickup.area} • {pickup.address} • {pickup.hours} • {pickup.phone}
+                                </p>
+
+                                {pickup.patientConfirmedAt ? (
+                                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-emerald-500/20">
+                                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300">
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      You confirmed picking up your drugs on {new Date(pickup.patientConfirmedAt).toLocaleString()}
+                                    </span>
+                                    {rx.status !== 'DISPENSED' && (
+                                      <span className="text-[10px] text-amber-300">
+                                        Audit trail awaits pharmacist dispensing confirmation.
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div className="pt-2 border-t border-emerald-500/20 flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-[11px] text-slate-200 font-medium">
+                                      Have you picked up your drugs at this {pickup.type === 'HOSPITAL' ? 'hospital' : 'chemist'}?
+                                      {rx.status !== 'DISPENSED' && (
+                                        <span className="block text-[10px] text-amber-300/90">
+                                          Note: Audit trail reads &ldquo;Dispensed&rdquo; only after the pharmacist issues the drugs.
+                                        </span>
+                                      )}
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        disabled={confirmingPickupId === rx.id}
+                                        onClick={() => handleConfirmDrugPickup(rx.id, true)}
+                                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11px] font-bold transition flex items-center gap-1"
+                                      >
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                        <span>{confirmingPickupId === rx.id ? 'Saving...' : 'Yes, Drugs Picked Up'}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={confirmingPickupId === rx.id}
+                                        onClick={() => handleConfirmDrugPickup(rx.id, false)}
+                                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 disabled:opacity-60 text-slate-200 text-[11px] font-semibold transition"
+                                      >
+                                        Not Yet
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            ) : rx.status === 'ISSUED' ? (
+                              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] text-amber-300">
+                                  No pickup chemist or hospital selected yet. Choose one from the directory above.
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActivePickupRxId(rx.id);
+                                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                                  }}
+                                  className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold transition"
+                                >
+                                  Choose Chemist / Hospital
+                                </button>
+                              </div>
+                            ) : null}
+                          </>
+                        );
+                      })()}
 
                       {/* Prescription Fulfillment Pipeline Stepper */}
                       <div className="pt-2 border-t border-slate-700/60 max-w-md">
@@ -2261,7 +2843,7 @@ export default function PatientDashboard() {
                   Extra Notes for Nurse (Encrypted)
                 </label>
                 <textarea
-                  rows={3}
+                  rows={2}
                   value={bookNotes}
                   onChange={e => setBookNotes(e.target.value)}
                   placeholder="Current medications, allergies, or anything the nurse should know..."

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import { PrismaClient, Role, NotificationType, AccessGrantStatus } from '@prisma/client';
 import { requireAuth, requireRole } from '../middlewares/auth';
 import { encryptDataEnvelope, decryptDataEnvelope } from '../utils/crypto';
@@ -22,7 +23,168 @@ interface VitalsData {
   heartRate: number;
   temp: number;
   spO2: number;
+  respRate?: number;
+  consciousness?: string;
+  symptoms?: string;
+  clinicalNote?: string;
+  submittedByRole?: string;
+  submittedById?: string;
+  assignedNurseId?: string;
+  assignedNurseName?: string;
+  nurseSignature?: {
+    signed: boolean;
+    nurseId: string;
+    nurseName: string;
+    licenseNo?: string | null;
+    signedAt: string;
+    signatureHash: string;
+    clinicalNote?: string;
+  } | null;
 }
+
+const buildNurseSignature = (
+  recordKey: string,
+  patientId: string,
+  vitalsPayload: VitalsData,
+  nurse: { id: string; firstName: string; lastName: string; medicalLicenseNo?: string | null },
+  clinicalNote?: string
+) => {
+  const signedAt = new Date().toISOString();
+  const digest = crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        recordKey,
+        patientId,
+        bpSystolic: vitalsPayload.bpSystolic,
+        bpDiastolic: vitalsPayload.bpDiastolic,
+        heartRate: vitalsPayload.heartRate,
+        temp: vitalsPayload.temp,
+        spO2: vitalsPayload.spO2,
+        nurseId: nurse.id,
+        signedAt,
+      })
+    )
+    .digest('hex')
+    .slice(0, 16)
+    .toUpperCase();
+
+  return {
+    signed: true,
+    nurseId: nurse.id,
+    nurseName: `${nurse.firstName} ${nurse.lastName}`,
+    licenseNo: nurse.medicalLicenseNo || 'RN-VERIFIED',
+    signedAt,
+    signatureHash: digest,
+    ...(clinicalNote ? { clinicalNote } : {}),
+  };
+};
+
+// Directory of active nurses for remote patients to choose from
+router.get('/nurses', async (_req, res) => {
+  try {
+    const nurses = await prisma.user.findMany({
+      where: { role: Role.NURSE, isActive: true },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        specialty: true,
+        medicalLicenseNo: true,
+        verificationStatus: true,
+      },
+      orderBy: { lastName: 'asc' },
+      take: 100,
+    });
+    res.json(nurses);
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to fetch nurses directory', details: err.message });
+  }
+});
+
+// Remote patient submits self-recorded signs & vitals to a chosen nurse for professional signature
+router.post('/patient-submit', requireRole([Role.PATIENT]), async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const { nurseId, vitals } = req.body || {};
+    const v = vitals as VitalsData;
+
+    if (!nurseId) {
+      return res.status(400).json({ error: 'Please select a nurse to review and sign your vitals' });
+    }
+    if (!v || typeof v !== 'object') {
+      return res.status(400).json({ error: 'Vitals payload is required' });
+    }
+
+    const nurse = await prisma.user.findFirst({
+      where: { id: String(nurseId), role: { in: [Role.NURSE, Role.TRIAGE_OFFICER] }, isActive: true },
+      select: { id: true, firstName: true, lastName: true, medicalLicenseNo: true },
+    });
+    if (!nurse) {
+      return res.status(404).json({ error: 'Selected nurse not found or inactive' });
+    }
+
+    const enrichedVitals: VitalsData = {
+      bpSystolic: Number(v.bpSystolic),
+      bpDiastolic: Number(v.bpDiastolic),
+      heartRate: Number(v.heartRate),
+      temp: Number(v.temp),
+      spO2: Number(v.spO2),
+      respRate: v.respRate ? Number(v.respRate) : undefined,
+      consciousness: v.consciousness || 'ALERT',
+      symptoms: typeof v.symptoms === 'string' ? v.symptoms.trim() : '',
+      submittedByRole: 'PATIENT',
+      submittedById: user.id,
+      assignedNurseId: nurse.id,
+      assignedNurseName: `Nurse ${nurse.firstName} ${nurse.lastName}`,
+      nurseSignature: null,
+    };
+
+    const { encryptedDek, dekIv, dekAuthTag, ciphertext, iv, authTag } = encryptDataEnvelope(
+      JSON.stringify(enrichedVitals)
+    );
+
+    const record = await prisma.vitalSign.create({
+      data: {
+        patientId: user.id,
+        capturedById: nurse.id,
+        encryptedVitals: ciphertext,
+        vitalsIv: iv,
+        vitalsAuthTag: authTag,
+        encryptedDek,
+        dekIv,
+        dekAuthTag,
+        sentToPatientAt: null, // Held until the chosen nurse signs & certifies
+      },
+    });
+
+    await createChainedAuditEvent({
+      action: 'PATIENT_SUBMIT_VITALS_FOR_NURSE_SIGN',
+      resource: `VitalSign:${record.id}`,
+      userId: user.id,
+      ipAddress: req.ip || 'unknown',
+    });
+
+    await notify({
+      userId: nurse.id,
+      type: NotificationType.GENERIC,
+      title: 'Remote patient vitals awaiting your signature',
+      body: `${user.firstName} ${user.lastName} recorded remote signs & vitals and selected you to review and sign them professionally.`,
+      link: '/nurse?tab=vitals',
+    });
+
+    res.status(201).json({
+      id: record.id,
+      assignedNurseId: nurse.id,
+      assignedNurseName: `Nurse ${nurse.firstName} ${nurse.lastName}`,
+      awaitingSignature: true,
+      message: `Signs & vitals sent to Nurse ${nurse.firstName} ${nurse.lastName} for professional signature.`,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to submit remote vitals', details: err.message });
+  }
+});
 
 router.post('/', requireRole([Role.DOCTOR, Role.NURSE, Role.TRIAGE_OFFICER, Role.ADMIN]), async (req, res) => {
   try {
@@ -53,7 +215,27 @@ router.post('/', requireRole([Role.DOCTOR, Role.NURSE, Role.TRIAGE_OFFICER, Role
       return res.status(400).json({ error: 'Valid patient or consultation is required' });
     }
 
-    const { encryptedDek, dekIv, dekAuthTag, ciphertext, iv, authTag } = encryptDataEnvelope(JSON.stringify(vitals));
+    const nurseRecord = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { id: true, firstName: true, lastName: true, medicalLicenseNo: true },
+    });
+
+    const signedVitalsPayload: VitalsData = {
+      ...v,
+      submittedByRole: user.role,
+      submittedById: user.id,
+      assignedNurseId: user.id,
+      assignedNurseName: `${user.firstName} ${user.lastName}`,
+      nurseSignature: buildNurseSignature(
+        `new-${Date.now()}`,
+        resolvedPatientId,
+        v,
+        nurseRecord || { id: user.id, firstName: user.firstName || 'Clinical', lastName: user.lastName || 'Nurse' },
+        v.clinicalNote
+      ),
+    };
+
+    const { encryptedDek, dekIv, dekAuthTag, ciphertext, iv, authTag } = encryptDataEnvelope(JSON.stringify(signedVitalsPayload));
     const sentAt = sendToPatient ? new Date() : null;
 
     const record = await prisma.vitalSign.create({
@@ -119,6 +301,98 @@ router.post('/', requireRole([Role.DOCTOR, Role.NURSE, Role.TRIAGE_OFFICER, Role
   }
 });
 
+// Nurse professionally signs & certifies patient-submitted (or captured) vital signs
+router.post('/:id/sign', requireRole([Role.NURSE, Role.TRIAGE_OFFICER, Role.ADMIN]), async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const { clinicalNote, vitalsOverrides } = req.body || {};
+
+    const record = await prisma.vitalSign.findUnique({
+      where: { id: String(req.params.id) },
+      include: { consultation: true },
+    });
+    if (!record) return res.status(404).json({ error: 'Vital sign record not found' });
+
+    const targetPatientId = record.patientId || record.consultation?.patientId;
+    if (!targetPatientId) return res.status(400).json({ error: 'No patient linked to this vital sign record' });
+
+    const existingPlain = decryptDataEnvelope(
+      record.encryptedVitals,
+      record.vitalsIv,
+      record.vitalsAuthTag,
+      record.encryptedDek,
+      record.dekIv,
+      record.dekAuthTag
+    );
+    const parsed = JSON.parse(existingPlain) as VitalsData;
+
+    const mergedVitals: VitalsData = {
+      ...parsed,
+      ...(vitalsOverrides && typeof vitalsOverrides === 'object' ? vitalsOverrides : {}),
+      clinicalNote: typeof clinicalNote === 'string' && clinicalNote.trim() ? clinicalNote.trim() : parsed.clinicalNote,
+    };
+
+    const nurseRecord = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { id: true, firstName: true, lastName: true, medicalLicenseNo: true },
+    });
+
+    const signature = buildNurseSignature(
+      record.id,
+      targetPatientId,
+      mergedVitals,
+      nurseRecord || { id: user.id, firstName: user.firstName || 'Clinical', lastName: user.lastName || 'Nurse' },
+      mergedVitals.clinicalNote
+    );
+
+    mergedVitals.nurseSignature = signature;
+
+    const { encryptedDek, dekIv, dekAuthTag, ciphertext, iv, authTag } = encryptDataEnvelope(
+      JSON.stringify(mergedVitals)
+    );
+
+    const updated = await prisma.vitalSign.update({
+      where: { id: record.id },
+      data: {
+        patientId: targetPatientId,
+        capturedById: user.id,
+        encryptedVitals: ciphertext,
+        vitalsIv: iv,
+        vitalsAuthTag: authTag,
+        encryptedDek,
+        dekIv,
+        dekAuthTag,
+        sentToPatientAt: new Date(),
+      },
+    });
+
+    await createChainedAuditEvent({
+      action: 'NURSE_SIGN_VITALS',
+      resource: `VitalSign:${record.id}`,
+      userId: user.id,
+      ipAddress: req.ip || 'unknown',
+    });
+
+    await notify({
+      userId: targetPatientId,
+      type: NotificationType.GENERIC,
+      title: 'Vital signs professionally signed by your nurse',
+      body: `Nurse ${user.firstName} ${user.lastName} reviewed and signed your vital signs (Sig #${signature.signatureHash}). You can now send them to your preferred doctor.`,
+      link: '/patient?tab=vitals',
+    });
+
+    res.json({
+      id: updated.id,
+      sentToPatientAt: updated.sentToPatientAt,
+      nurseSignature: signature,
+      vitals: mergedVitals,
+      message: 'Vital signs professionally signed and released to patient.',
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to sign vital signs', details: err.message });
+  }
+});
+
 // Explicitly send a captured vital sign record back to the patient
 router.post('/:id/send-to-patient', requireRole([Role.NURSE, Role.TRIAGE_OFFICER, Role.DOCTOR, Role.ADMIN]), async (req, res) => {
   try {
@@ -161,20 +435,19 @@ router.post('/:id/send-to-patient', requireRole([Role.NURSE, Role.TRIAGE_OFFICER
   }
 });
 
-// Patient views all vital signs sent to them by nursing/clinical staff
+// Patient views all their vital signs (both pending nurse signature and professionally signed)
 router.get('/my-vitals', requireRole([Role.PATIENT]), async (req, res) => {
   try {
     const user = (req as any).user;
     const records = await prisma.vitalSign.findMany({
       where: {
-        sentToPatientAt: { not: null },
         OR: [
           { patientId: user.id },
           { consultation: { patientId: user.id } },
         ],
       },
       include: {
-        capturedBy: { select: { id: true, firstName: true, lastName: true, role: true } },
+        capturedBy: { select: { id: true, firstName: true, lastName: true, role: true, medicalLicenseNo: true } },
         consultation: { select: { id: true, scheduledAt: true } },
       },
       orderBy: { createdAt: 'desc' },
@@ -190,11 +463,16 @@ router.get('/my-vitals', requireRole([Role.PATIENT]), async (req, res) => {
           vs.dekIv,
           vs.dekAuthTag
         );
+        const parsed = JSON.parse(plaintext) as VitalsData;
+        const isSigned = Boolean(parsed?.nurseSignature?.signed || vs.sentToPatientAt);
         return {
           id: vs.id,
           consultationId: vs.consultationId,
-          vitals: JSON.parse(plaintext),
+          vitals: parsed,
           capturedBy: vs.capturedBy,
+          nurseSignature: parsed?.nurseSignature || null,
+          signed: isSigned,
+          awaitingSignature: !isSigned,
           sentToPatientAt: vs.sentToPatientAt,
           createdAt: vs.createdAt,
         };
@@ -235,11 +513,17 @@ router.get('/nurse/recent', requireRole([Role.NURSE, Role.TRIAGE_OFFICER, Role.A
         vitals = null;
       }
       const p = vs.patient || vs.consultation?.patient || null;
+      const isSigned = Boolean(vitals?.nurseSignature?.signed || vs.sentToPatientAt);
       return {
         id: vs.id,
         patientId: vs.patientId || vs.consultation?.patientId || null,
         patientName: p ? `${p.firstName} ${p.lastName}` : 'Assigned Patient',
         vitals,
+        submittedByRole: vitals?.submittedByRole || 'NURSE',
+        symptoms: vitals?.symptoms || '',
+        nurseSignature: vitals?.nurseSignature || null,
+        signed: isSigned,
+        awaitingSignature: !isSigned,
         sentToPatientAt: vs.sentToPatientAt,
         createdAt: vs.createdAt,
       };
@@ -323,10 +607,12 @@ router.get('/doctor/shared', requireRole([Role.DOCTOR]), async (req, res) => {
             vs.dekIv,
             vs.dekAuthTag
           );
+          const parsed = JSON.parse(plaintext);
           return {
             id: vs.id,
-            vitals: JSON.parse(plaintext),
+            vitals: parsed,
             capturedBy: vs.capturedBy,
+            nurseSignature: parsed?.nurseSignature || null,
             sentToPatientAt: vs.sentToPatientAt,
             createdAt: vs.createdAt,
           };

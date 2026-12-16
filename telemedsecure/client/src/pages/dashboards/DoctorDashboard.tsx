@@ -50,7 +50,9 @@ import {
   CalendarClock,
   LayoutDashboard,
   ClipboardList,
-  Flame
+  Flame,
+  MapPin,
+  Building2
 } from 'lucide-react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import { PrescriptionDocumentModal } from '../../components/PrescriptionDocumentModal';
@@ -223,6 +225,13 @@ export default function DoctorDashboard() {
   const [rxSubmitting, setRxSubmitting] = useState(false);
   const [rxSigningSuccess, setRxSigningSuccess] = useState<any | null>(null);
   const [drugInteractionOverride, setDrugInteractionOverride] = useState(false);
+  const [kenyaFacilities, setKenyaFacilities] = useState<any[]>([]);
+  const [kenyaCounties, setKenyaCounties] = useState<string[]>([]);
+  const [patientLocationInfo, setPatientLocationInfo] = useState<{ county?: string | null; area?: string | null; locationLabel?: string | null } | null>(null);
+  const [rxPickupCounty, setRxPickupCounty] = useState<string>('all');
+  const [rxPickupFacilityId, setRxPickupFacilityId] = useState<string>('');
+  const [assigningRxId, setAssigningRxId] = useState<string | null>(null);
+  const [rxAssignSelections, setRxAssignSelections] = useState<Record<string, string>>({});
 
   // Diagnostic Orders Requisition State
   const [diagType, setDiagType] = useState<'LAB' | 'RADIOLOGY'>('LAB');
@@ -749,11 +758,49 @@ export default function DoctorDashboard() {
   // Currently selected patient object
   const activePatient = patients.find(p => p.id === selectedPatientId) || patients[0] || null;
 
-  // Refresh the care-team panel whenever the working patient changes
+  // Fetch Kenya 47-county hospitals & chemists directory once
   useEffect(() => {
-    if (activePatient?.id) fetchCareTeam(activePatient.id);
-    else setCareTeam([]);
-  }, [activePatient?.id]);
+    const loadFacilities = async () => {
+      try {
+        const res = await fetch(`${API_BASE}/prescriptions/nearby-pharmacies`, {
+          headers: getAuthHeaders(),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setKenyaFacilities(Array.isArray(data.facilities) ? data.facilities : []);
+          setKenyaCounties(Array.isArray(data.counties) ? data.counties : []);
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+    loadFacilities();
+  }, []);
+
+  // Refresh the care-team panel and patient location whenever the working patient changes
+  useEffect(() => {
+    if (activePatient?.id) {
+      fetchCareTeam(activePatient.id);
+      fetch(`${API_BASE}/prescriptions/patient-location/${activePatient.id}`, {
+        headers: getAuthHeaders(),
+      })
+        .then(r => (r.ok ? r.json() : null))
+        .then(loc => {
+          setPatientLocationInfo(loc);
+          if (loc?.county) {
+            setRxPickupCounty(loc.county);
+            const firstMatch = kenyaFacilities.find(f => f.county === loc.county);
+            if (firstMatch) setRxPickupFacilityId(firstMatch.id);
+          } else {
+            setRxPickupCounty('all');
+          }
+        })
+        .catch(() => setPatientLocationInfo(null));
+    } else {
+      setCareTeam([]);
+      setPatientLocationInfo(null);
+    }
+  }, [activePatient?.id, kenyaFacilities.length]);
 
   // Filtered patients for dropdown & search
   const filteredPatients = patients.filter(p => {
@@ -772,10 +819,25 @@ export default function DoctorDashboard() {
   const patientPrescriptions = prescriptions.filter(rx => rx.consultation?.patientId === activePatient?.id || rx.patientId === activePatient?.id);
   const patientFlags = clinicalFlags.filter(f => f.consultation?.patientId === activePatient?.id);
 
+  const getLocalDateTimeMin = () => {
+    const d = new Date(Date.now() + 60_000);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${y}-${m}-${day}T${hh}:${mm}`;
+  };
+
   // 1. Handle Schedule Consultation
   const handleScheduleConsultation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activePatient || !scheduleDateTime) return;
+    const chosen = new Date(scheduleDateTime);
+    if (Number.isNaN(chosen.getTime()) || chosen.getTime() <= Date.now()) {
+      setActionError('Appointment date and time cannot be in the past. Please choose a time ahead.');
+      return;
+    }
     setScheduleSubmitting(true);
     setActionError(null);
     try {
@@ -898,6 +960,7 @@ export default function DoctorDashboard() {
           patientId: activePatient.id,
           consultationId: patientConsultations[0]?.id || null,
           password: rxDoctorPassword,
+          pickupFacilityId: rxPickupFacilityId || undefined,
           items: validItems.map(it => ({
             medication: it.medication.trim(),
             dosage: it.dosage.trim(),
@@ -925,6 +988,39 @@ export default function DoctorDashboard() {
       setActionError(`Signing failure: ${err.message}`);
     } finally {
       setRxSubmitting(false);
+    }
+  };
+
+  const parsePickupInfo = (statusReason?: string | null) => {
+    if (!statusReason || !statusReason.startsWith('PICKUP_JSON:')) return null;
+    try {
+      return JSON.parse(statusReason.slice('PICKUP_JSON:'.length));
+    } catch {
+      return null;
+    }
+  };
+
+  const handleAssignHospitalToRx = async (rxId: string, facilityId: string) => {
+    if (!facilityId) return;
+    setAssigningRxId(rxId);
+    setActionError(null);
+    try {
+      const res = await fetch(`${API_BASE}/prescriptions/${rxId}/pickup-location`, {
+        method: 'POST',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ facilityId }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setActionSuccess(data.message || 'Hospital/chemist assigned for patient pickup.');
+        fetchDoctorData();
+      } else {
+        setActionError(data.error || 'Failed to assign hospital/chemist');
+      }
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to assign hospital/chemist');
+    } finally {
+      setAssigningRxId(null);
     }
   };
 
@@ -1967,6 +2063,63 @@ export default function DoctorDashboard() {
                           </div>
                         ))}
                       </div>
+
+                      {(() => {
+                        const pickup = parsePickupInfo(rx.statusReason);
+                        const countyFacilities = rxPickupCounty !== 'all'
+                          ? kenyaFacilities.filter(f => f.county === rxPickupCounty)
+                          : kenyaFacilities;
+                        const selectedFacId = rxAssignSelections[rx.id] || countyFacilities[0]?.id || '';
+                        if (pickup) {
+                          return (
+                            <div className="mt-2 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-300 flex flex-wrap items-center gap-2">
+                              <MapPin className="w-3.5 h-3.5 shrink-0" />
+                              <span className="font-semibold">
+                                Assigned Pickup: {pickup.name} ({pickup.county} — {pickup.area})
+                              </span>
+                              <span className="font-mono px-2 py-0.5 rounded bg-emerald-600/30 text-white">
+                                Code: {pickup.pickupCode}
+                              </span>
+                            </div>
+                          );
+                        }
+                        if (rx.status === 'ISSUED') {
+                          return (
+                            <div className="mt-2 p-3 rounded-xl bg-slate-950/80 border border-slate-700/80 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                <span className="text-amber-300 font-semibold flex items-center gap-1.5">
+                                  <MapPin className="w-3.5 h-3.5" />
+                                  {patientLocationInfo?.locationLabel
+                                    ? `Patient Location: ${patientLocationInfo.locationLabel}`
+                                    : 'Assign Nearby Kenya Hospital / Chemist for Pickup'}
+                                </span>
+                              </div>
+                              <div className="flex flex-col sm:flex-row gap-2">
+                                <select
+                                  value={selectedFacId}
+                                  onChange={e => setRxAssignSelections(prev => ({ ...prev, [rx.id]: e.target.value }))}
+                                  className="flex-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                                >
+                                  {kenyaFacilities.map(f => (
+                                    <option key={f.id} value={f.id}>
+                                      {f.county} — {f.name} ({f.area})
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  disabled={!selectedFacId || assigningRxId === rx.id}
+                                  onClick={() => handleAssignHospitalToRx(rx.id, selectedFacId)}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold transition whitespace-nowrap"
+                                >
+                                  {assigningRxId === rx.id ? 'Assigning...' : 'Assign Hospital'}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        }
+                        return null;
+                      })()}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -2097,12 +2250,32 @@ export default function DoctorDashboard() {
                         <div className="grid gap-3">
                           {entry.vitals.map((v: any) => (
                             <div key={v.id} className="p-3.5 rounded-xl bg-slate-800/70 border border-slate-700/60 space-y-2">
-                              <div className="flex items-center justify-between text-[11px] text-slate-400">
-                                <span>
-                                  Captured by: {v.capturedBy ? `${v.capturedBy.firstName} ${v.capturedBy.lastName}` : 'Clinical Nurse'}
-                                </span>
-                                <span className="font-mono">{new Date(v.sentToPatientAt || v.createdAt).toLocaleString()}</span>
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-semibold">
+                                    Signed by {v.nurseSignature?.nurseName ? `Nurse ${v.nurseSignature.nurseName}` : v.capturedBy ? `${v.capturedBy.firstName} ${v.capturedBy.lastName}` : 'Clinical Nurse'}
+                                    {v.nurseSignature?.licenseNo ? ` (${v.nurseSignature.licenseNo})` : ''}
+                                  </span>
+                                  {v.nurseSignature?.signatureHash && (
+                                    <span className="font-mono text-[10px] text-cyan-300">
+                                      Sig #{v.nurseSignature.signatureHash}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="font-mono">{new Date(v.nurseSignature?.signedAt || v.sentToPatientAt || v.createdAt).toLocaleString()}</span>
                               </div>
+                              {v.vitals?.symptoms && (
+                                <p className="text-xs text-slate-300 bg-slate-900/60 rounded-lg px-3 py-1.5 border border-slate-700/60">
+                                  <span className="text-slate-400 font-semibold">Patient Signs/Symptoms: </span>
+                                  {v.vitals.symptoms}
+                                </p>
+                              )}
+                              {v.nurseSignature?.clinicalNote && (
+                                <p className="text-xs text-emerald-300 bg-emerald-500/10 rounded-lg px-3 py-1.5 border border-emerald-500/20">
+                                  <span className="font-semibold">Nurse Verification Note: </span>
+                                  {v.nurseSignature.clinicalNote}
+                                </p>
+                              )}
                               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                                 <div className="p-2 rounded-lg bg-slate-900/70">
                                   <span className="text-[10px] text-slate-400 block">BP</span>
@@ -2466,7 +2639,7 @@ export default function DoctorDashboard() {
 
             {bookingAction.mode === 'reschedule' ? (
               <Field label="New date & time" required>
-                <input type="datetime-local" value={bookingActionInput} onChange={(e) => setBookingActionInput(e.target.value)} className={INPUT_CLASS} />
+                <input type="datetime-local" min={getLocalDateTimeMin()} value={bookingActionInput} onChange={(e) => setBookingActionInput(e.target.value)} className={INPUT_CLASS} />
               </Field>
             ) : (
               <Field label="Reason (optional)">
@@ -2522,6 +2695,7 @@ export default function DoctorDashboard() {
                 <input
                   type="datetime-local"
                   required
+                  min={getLocalDateTimeMin()}
                   value={scheduleDateTime}
                   onChange={e => setScheduleDateTime(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-blue-500"
@@ -2573,8 +2747,70 @@ export default function DoctorDashboard() {
                 <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1">
                   Recipient Patient
                 </label>
-                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-emerald-300 font-bold">
-                  {activePatient ? `${activePatient.firstName} ${activePatient.lastName} (${activePatient.email})` : 'No patient selected'}
+                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-emerald-300 font-bold flex flex-wrap items-center justify-between gap-2">
+                  <span>{activePatient ? `${activePatient.firstName} ${activePatient.lastName} (${activePatient.email})` : 'No patient selected'}</span>
+                  {patientLocationInfo?.locationLabel && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-[11px] font-semibold">
+                      <MapPin className="w-3 h-3" />
+                      Location: {patientLocationInfo.locationLabel}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Assign Nearby Hospital / Chemist in Kenya */}
+              <div className="p-4 rounded-2xl bg-slate-950/90 border border-cyan-500/30 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <Building2 className="w-4 h-4" />
+                    <span>Assign Pickup Hospital / Chemist (47 Kenya Counties)</span>
+                  </span>
+                  {patientLocationInfo?.county && (
+                    <span className="text-[11px] text-emerald-300 font-semibold">
+                      Matched to {patientLocationInfo.county} County
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] text-slate-400 uppercase font-semibold mb-1">Patient County</label>
+                    <select
+                      value={rxPickupCounty}
+                      onChange={e => {
+                        const nextCounty = e.target.value;
+                        setRxPickupCounty(nextCounty);
+                        const match = nextCounty === 'all'
+                          ? kenyaFacilities[0]
+                          : kenyaFacilities.find(f => f.county === nextCounty);
+                        setRxPickupFacilityId(match?.id || '');
+                      }}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500"
+                    >
+                      <option value="all">All 47 Counties</option>
+                      {kenyaCounties.map(c => (
+                        <option key={c} value={c}>{c} County</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 uppercase font-semibold mb-1">Hospital / Chemist Next to Patient</label>
+                    <select
+                      value={rxPickupFacilityId}
+                      onChange={e => setRxPickupFacilityId(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500"
+                    >
+                      <option value="">Let patient choose later...</option>
+                      {(rxPickupCounty === 'all'
+                        ? kenyaFacilities
+                        : kenyaFacilities.filter(f => f.county === rxPickupCounty)
+                      ).map(f => (
+                        <option key={f.id} value={f.id}>
+                          {f.name} ({f.area})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
 

@@ -80,6 +80,8 @@ export default function NurseDashboard() {
   const [alertDispatchStatus, setAlertDispatchStatus] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [recentEntries, setRecentEntries] = useState<any[]>([]);
+  const [signingId, setSigningId] = useState<string | null>(null);
+  const [signNotes, setSignNotes] = useState<Record<string, string>>({});
 
   // Booking lifecycle action modal + inline feedback for the roster tab
   const [bookingAction, setBookingAction] = useState<{ mode: 'decline' | 'reschedule' | 'cancel'; c: any } | null>(null);
@@ -170,6 +172,11 @@ export default function NurseDashboard() {
             temp: rv.vitals?.temp ?? '—',
             flagged: false,
             flags: [],
+            submittedByRole: rv.submittedByRole || 'NURSE',
+            symptoms: rv.symptoms || rv.vitals?.symptoms || '',
+            nurseSignature: rv.nurseSignature || null,
+            signed: Boolean(rv.signed || rv.nurseSignature?.signed || rv.sentToPatientAt),
+            awaitingSignature: Boolean(rv.awaitingSignature),
             sentToPatientAt: rv.sentToPatientAt || null,
           }))
         );
@@ -343,6 +350,43 @@ export default function NurseDashboard() {
     } catch (e) {
       setAlertDispatchStatus('Alert broadcasted over clinical telemetry.');
       setTimeout(() => setAlertDispatchStatus(null), 4000);
+    }
+  };
+
+  const handleSignVitals = async (vitalId: string) => {
+    setSigningId(vitalId);
+    try {
+      const res = await fetch(`${API_BASE}/vital-signs/${vitalId}/sign`, {
+        method: 'POST',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clinicalNote: (signNotes[vitalId] || '').trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setRecentEntries(prev =>
+          prev.map(e =>
+            e.id === vitalId
+              ? {
+                  ...e,
+                  signed: true,
+                  awaitingSignature: false,
+                  nurseSignature: data.nurseSignature,
+                  sentToPatientAt: data.sentToPatientAt || new Date().toISOString(),
+                }
+              : e
+          )
+        );
+        setSubmissionStatus(data.message || 'Vital signs professionally signed and released to patient.');
+        setTimeout(() => setSubmissionStatus(null), 5000);
+      } else {
+        setSubmissionStatus(`Error: ${data.error || 'Failed to sign vitals'}`);
+      }
+    } catch (e: any) {
+      setSubmissionStatus(`Error: ${e.message}`);
+    } finally {
+      setSigningId(null);
     }
   };
 
@@ -745,8 +789,57 @@ export default function NurseDashboard() {
               </form>
             </div>
 
-            {/* Recent entries log */}
+            {/* Recent entries & pending signatures log */}
             <div className="space-y-4">
+              {recentEntries.some(e => e.awaitingSignature) && (
+                <div className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4">
+                  <h3 className="text-xs font-bold text-amber-300 uppercase tracking-wider flex items-center space-x-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-400" />
+                    <span>Remote Patient Vitals Awaiting Your Signature ({recentEntries.filter(e => e.awaitingSignature).length})</span>
+                  </h3>
+                  <div className="space-y-3">
+                    {recentEntries
+                      .filter(e => e.awaitingSignature)
+                      .map(entry => (
+                        <div key={`pending-${entry.id}`} className="rounded-xl border border-amber-500/30 bg-slate-900/90 p-3.5 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-white">{entry.patientName}</span>
+                            <span className="text-[10px] text-amber-300 font-mono">{entry.time}</span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5 text-xs text-slate-300">
+                            <div>BP: <span className="font-mono font-semibold text-white">{entry.bp}</span></div>
+                            <div>HR: <span className="font-mono font-semibold text-white">{entry.hr} bpm</span></div>
+                            <div>SpO2: <span className="font-mono font-semibold text-white">{entry.spo2}%</span></div>
+                            <div>Temp: <span className="font-mono font-semibold text-white">{entry.temp}°C</span></div>
+                          </div>
+                          {entry.symptoms && (
+                            <p className="text-[11px] text-slate-300 bg-slate-800/80 rounded-lg px-2.5 py-1.5 border border-slate-700">
+                              <span className="text-slate-400 font-semibold">Signs/Symptoms: </span>
+                              {entry.symptoms}
+                            </p>
+                          )}
+                          <input
+                            type="text"
+                            value={signNotes[entry.id] || ''}
+                            onChange={e => setSignNotes(prev => ({ ...prev, [entry.id]: e.target.value }))}
+                            placeholder="Optional clinical verification note..."
+                            className="w-full px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                          />
+                          <button
+                            type="button"
+                            disabled={signingId === entry.id}
+                            onClick={() => handleSignVitals(entry.id)}
+                            className="w-full py-2 px-3 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white transition flex items-center justify-center gap-1.5"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{signingId === entry.id ? 'Signing...' : 'Sign & Certify Vitals Professionally'}</span>
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
+
               <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center space-x-2">
                 <Clock className="w-4 h-4 text-slate-400" />
                 <span>Recent Recorded Vitals</span>
@@ -778,9 +871,21 @@ export default function NurseDashboard() {
                     </div>
 
                     <div className="pt-1 flex flex-wrap items-center gap-2">
-                      {entry.sentToPatientAt ? (
+                      {entry.awaitingSignature ? (
+                        <button
+                          type="button"
+                          disabled={signingId === entry.id}
+                          onClick={() => handleSignVitals(entry.id)}
+                          className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-amber-600 hover:bg-amber-500 text-white transition flex items-center gap-1"
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>{signingId === entry.id ? 'Signing...' : 'Sign & Certify'}</span>
+                        </button>
+                      ) : entry.sentToPatientAt ? (
                         <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                          Sent to Patient
+                          {entry.nurseSignature?.signatureHash
+                            ? `Signed • Sig #${entry.nurseSignature.signatureHash}`
+                            : 'Signed & Sent to Patient'}
                         </span>
                       ) : (
                         <button

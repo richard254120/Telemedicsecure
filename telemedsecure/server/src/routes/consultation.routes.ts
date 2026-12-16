@@ -217,18 +217,17 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
   try {
     const user = (req as any).user;
     const patientId = user.role === Role.PATIENT ? user.id : req.body.patientId;
-    const { doctorId, scheduledAt, reason, symptoms, notes } = req.body;
+    const { doctorId, scheduledAt, reason, symptoms, notes, payment, patientCounty, patientArea } = req.body;
 
     if (!doctorId || !scheduledAt) {
       return res.status(400).json({ error: 'Doctor selection and scheduled appointment time are required' });
     }
 
     const scheduledDate = new Date(scheduledAt);
-    if (Number.isNaN(scheduledDate.getTime())) {
-      return res.status(400).json({ error: 'Invalid appointment date/time.' });
-    }
-    if (scheduledDate.getTime() < Date.now() - 60_000) {
-      return res.status(400).json({ error: 'Cannot schedule an appointment in the past. Please select a valid future date and time.' });
+    if (Number.isNaN(scheduledDate.getTime()) || scheduledDate.getTime() <= Date.now() - 60_000) {
+      return res.status(400).json({
+        error: 'Appointment date and time cannot be in the past. Please choose a time ahead.',
+      });
     }
 
     // Verify GDPR Consent
@@ -264,6 +263,8 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
       reason: reason || 'General Telehealth Consultation',
       symptoms: symptoms || 'Routine follow-up',
       notes: notes || '',
+      patientCounty: typeof patientCounty === 'string' ? patientCounty.trim() : '',
+      patientArea: typeof patientArea === 'string' ? patientArea.trim() : '',
       bookedAt: new Date().toISOString()
     });
 
@@ -298,15 +299,70 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
       }
     });
 
-    // Auto-create pre-consultation invoice (payment required before consultation)
-    try {
-      await ensureConsultationInvoice(patientId, consultation.id, scheduledDate);
-    } catch (e) {
-      console.error('Failed to auto-create consultation invoice:', e);
-    }
+    // Consultation Fee Schedule (KSh)
+    const FEE_BY_REASON: Record<string, number> = {
+      'General Telehealth Consultation': 1500,
+      'Cardiology Follow-Up': 2500,
+      'Prescription Refill Review': 1000,
+      'Dermatology Assessment': 2000,
+      'Mental Health & Behavioral Therapy': 2200,
+      'Urgent Care Symptom Evaluation': 2500,
+    };
+    const visitReason = reason || 'General Telehealth Consultation';
+    const consultationFee = FEE_BY_REASON[visitReason] ?? 1500;
+    const payNow = Boolean(payment?.payNow);
+    const payMethod = String(payment?.method || 'MPESA').toUpperCase();
+    const demoTxRef = payNow
+      ? `${payMethod}-DEMO-${Date.now().toString(36).toUpperCase()}`
+      : null;
+    const invNumber = `INV-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
+
+    const invoice = await prisma.invoice.create({
+      data: {
+        invoiceNumber: invNumber,
+        patientId,
+        consultationId: consultation.id,
+        totalAmount: consultationFee,
+        insuranceCovered: 0,
+        patientDue: payNow ? 0 : consultationFee,
+        status: payNow ? 'PAID' : 'PENDING',
+        paymentMethod: payNow ? payMethod : null,
+        paymentReference: demoTxRef,
+        dueDate: new Date(scheduledAt),
+        paidAt: payNow ? new Date() : null,
+        notes: payNow
+          ? `Demo booking payment (${payMethod}${payment?.phoneOrAccount ? ` · ${payment.phoneOrAccount}` : ''}) for ${visitReason}`
+          : `Consultation fee for ${visitReason}`,
+        items: {
+          create: [
+            {
+              serviceType: 'CONSULTATION',
+              cptCode: '99213',
+              description: `${visitReason} — Telemedicine Consultation`,
+              quantity: 1,
+              unitPrice: consultationFee,
+              totalPrice: consultationFee,
+            },
+          ],
+        },
+        ...(payNow
+          ? {
+              payments: {
+                create: {
+                  amount: consultationFee,
+                  method: payMethod,
+                  transactionRef: demoTxRef!,
+                  payerEmail: user.email || null,
+                  status: 'COMPLETED',
+                },
+              },
+            }
+          : {}),
+      },
+    });
 
     await createChainedAuditEvent({
-      action: 'BOOK_CONSULTATION',
+      action: payNow ? 'BOOK_CONSULTATION_AND_PAY_DEMO' : 'BOOK_CONSULTATION',
       resource: `Consultation:${consultation.id}`,
       userId: user.id,
       ipAddress: req.ip || 'unknown'
@@ -318,12 +374,12 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
       userId: doctorId,
       type: NotificationType.BOOKING_CREATED,
       title: 'New consultation request',
-      body: `${user.firstName} ${user.lastName} requested a consultation for ${when}. Payment is required before consultation.`,
+      body: `${user.firstName} ${user.lastName} requested a consultation for ${when}${payNow ? ` (Paid KSh ${consultationFee.toLocaleString('en-KE')} via ${payMethod})` : ''}.`,
       link: `/doctor?tab=schedule&consultationId=${consultation.id}`,
       consultationId: consultation.id
     });
 
-    res.status(201).json(consultation);
+    res.status(201).json({ ...consultation, invoice });
     broadcastAdminOps('booking.created', { consultationId: consultation.id });
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to book consultation', details: err.message });
@@ -434,11 +490,10 @@ router.post('/', requireRole([Role.DOCTOR, Role.ADMIN, Role.RECEPTIONIST, Role.C
   }
 
   const scheduledDate = new Date(scheduledAt);
-  if (Number.isNaN(scheduledDate.getTime())) {
-    return res.status(400).json({ error: 'Invalid appointment date/time.' });
-  }
-  if (scheduledDate.getTime() < Date.now() - 60_000) {
-    return res.status(400).json({ error: 'Cannot schedule an appointment in the past. Please select a valid future date and time.' });
+  if (Number.isNaN(scheduledDate.getTime()) || scheduledDate.getTime() <= Date.now() - 60_000) {
+    return res.status(400).json({
+      error: 'Appointment date and time cannot be in the past. Please choose a time ahead.',
+    });
   }
 
   if (!doctorId) {
@@ -738,8 +793,10 @@ router.patch('/:id/reschedule', requireRole(CLINICIAN_MANAGER_ROLES), async (req
     if (Number.isNaN(next.getTime())) {
       return res.status(400).json({ error: 'newScheduledAt is not a valid date' });
     }
-    if (next.getTime() < Date.now() - 60_000) {
-      return res.status(400).json({ error: 'Cannot reschedule to a past date/time. Please select a valid future date and time.' });
+    if (next.getTime() <= Date.now() - 60_000) {
+      return res.status(400).json({
+        error: 'Rescheduled appointment time cannot be in the past. Please choose a time ahead.',
+      });
     }
     const consultation = await prisma.consultation.findUnique({
       where: { id },
