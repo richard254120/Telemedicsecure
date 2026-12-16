@@ -370,6 +370,10 @@ export default function PatientDashboard() {
     }
   };
 
+  useEffect(() => {
+    if (showBookModal) void fetchNurses();
+  }, [showBookModal]);
+
   const handleSubmitRemoteVitals = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!remoteNurseId) {
@@ -637,10 +641,6 @@ export default function PatientDashboard() {
     return `${hh}:${mm}`;
   };
 
-  useEffect(() => {
-    if (showBookModal) void fetchNurses();
-  }, [showBookModal]);
-
   const handleBookConsultation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bookReason.trim()) {
@@ -680,9 +680,10 @@ export default function PatientDashboard() {
         })
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        setActionMessage(data.message || 'Your symptoms and vitals were sent to a nurse for review. A nurse will refer you to a doctor.');
+        const msg = data.message || 'Submitted successfully. A nurse will review your symptoms and refer you to a doctor.';
+        setActionMessage(msg);
         setShowBookModal(false);
         setBookSymptoms('');
         setBookNotes('');
@@ -693,13 +694,18 @@ export default function PatientDashboard() {
         setBookDate('');
         setBookTime('');
         setSelectedTriageNurseId('');
+        window.alert(msg);
         fetchPatientData();
-        setTimeout(() => setActionMessage(null), 6000);
+        setTimeout(() => setActionMessage(null), 8000);
       } else {
-        setActionMessage(data.error || 'Failed to submit triage request');
+        const errMsg = data.error || data.details || 'Failed to submit triage request';
+        setActionMessage(errMsg);
+        window.alert(errMsg);
       }
     } catch (e: any) {
-      setActionMessage(`Error: ${e.message}`);
+      const errMsg = e?.message || 'Failed to submit triage request';
+      setActionMessage(`Error: ${errMsg}`);
+      window.alert(`Error: ${errMsg}`);
     } finally {
       setBookingSubmitting(false);
     }
