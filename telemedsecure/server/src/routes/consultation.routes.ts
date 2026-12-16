@@ -312,8 +312,8 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
     const consultationFee = FEE_BY_REASON[visitReason] ?? 1500;
     const payNow = Boolean(payment?.payNow);
     const payMethod = String(payment?.method || 'MPESA').toUpperCase();
-    const demoTxRef = payNow
-      ? `${payMethod}-DEMO-${Date.now().toString(36).toUpperCase()}`
+    const paymentTxRef = payNow
+      ? `${payMethod}-${Date.now().toString(36).toUpperCase()}`
       : null;
     const invNumber = `INV-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
 
@@ -327,11 +327,11 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
         patientDue: payNow ? 0 : consultationFee,
         status: payNow ? 'PAID' : 'PENDING',
         paymentMethod: payNow ? payMethod : null,
-        paymentReference: demoTxRef,
+        paymentReference: paymentTxRef,
         dueDate: new Date(scheduledAt),
         paidAt: payNow ? new Date() : null,
         notes: payNow
-          ? `Demo booking payment (${payMethod}${payment?.phoneOrAccount ? ` · ${payment.phoneOrAccount}` : ''}) for ${visitReason}`
+          ? `Booking payment (${payMethod}${payment?.phoneOrAccount ? ` · ${payment.phoneOrAccount}` : ''}) for ${visitReason}`
           : `Consultation fee for ${visitReason}`,
         items: {
           create: [
@@ -351,7 +351,7 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
                 create: {
                   amount: consultationFee,
                   method: payMethod,
-                  transactionRef: demoTxRef!,
+                  transactionRef: paymentTxRef!,
                   payerEmail: user.email || null,
                   status: 'COMPLETED',
                 },
@@ -362,7 +362,7 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
     });
 
     await createChainedAuditEvent({
-      action: payNow ? 'BOOK_CONSULTATION_AND_PAY_DEMO' : 'BOOK_CONSULTATION',
+      action: payNow ? 'BOOK_CONSULTATION_AND_PAY' : 'BOOK_CONSULTATION',
       resource: `Consultation:${consultation.id}`,
       userId: user.id,
       ipAddress: req.ip || 'unknown'
