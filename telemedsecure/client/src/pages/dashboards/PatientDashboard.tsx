@@ -160,6 +160,7 @@ export default function PatientDashboard() {
   const [pickupSearch, setPickupSearch] = useState('');
   const [activePickupRxId, setActivePickupRxId] = useState<string>('');
   const [pickupAssignBusy, setPickupAssignBusy] = useState<string | null>(null);
+  const [confirmingPickupId, setConfirmingPickupId] = useState<string | null>(null);
   const [bookCounty, setBookCounty] = useState('Nairobi');
   const [bookArea, setBookArea] = useState('');
 
@@ -316,6 +317,24 @@ export default function PatientDashboard() {
       setActionMessage(errorMessage(err, 'Failed to assign pickup chemist/hospital'));
     } finally {
       setPickupAssignBusy(null);
+    }
+  };
+
+  const handleConfirmDrugPickup = async (prescriptionId: string, pickedUp: boolean) => {
+    setConfirmingPickupId(prescriptionId);
+    try {
+      const data = await apiPost<{ message?: string }>(
+        getAuthHeaders,
+        `/prescriptions/${prescriptionId}/confirm-pickup`,
+        { pickedUp },
+        'Failed to confirm drug pickup'
+      );
+      setActionMessage(data.message || (pickedUp ? 'Drug pickup confirmed.' : 'Reported not yet picked up.'));
+      fetchPatientData();
+    } catch (err) {
+      setActionMessage(errorMessage(err, 'Failed to confirm drug pickup'));
+    } finally {
+      setConfirmingPickupId(null);
     }
   };
 
@@ -1840,50 +1859,96 @@ export default function PatientDashboard() {
                       <p className="text-[11px] text-slate-400">
                         Prescribed by: {rx.doctor ? `Dr. ${rx.doctor.firstName} ${rx.doctor.lastName}` : 'Physician'} • {new Date(rx.createdAt).toLocaleDateString()}
                       </p>
-                      {rx.status === 'DISPENSED' && (
-                        <p className="text-[11px] text-emerald-300 font-semibold">
-                          Issued by Pharmacist: {rx.statusReason || 'Dispensed by pharmacy'} • {new Date(rx.updatedAt).toLocaleString()}
-                        </p>
-                      )}
-
-                      {rx.status === 'ISSUED' && (() => {
+                      {(() => {
                         const pickup = parsePickupInfo(rx.statusReason);
-                        return pickup ? (
-                          <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-1.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-2">
-                                <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
-                                <span className="text-xs font-bold text-emerald-300">
-                                  Pickup Confirmed: {pickup.name} ({pickup.type})
-                                </span>
+                        const dispensedLabel = pickup?.dispensedNote || (!rx.statusReason?.startsWith('PICKUP_JSON:') ? rx.statusReason : 'Dispensed by pharmacist');
+                        return (
+                          <>
+                            {rx.status === 'DISPENSED' && (
+                              <p className="text-[11px] text-emerald-300 font-semibold">
+                                Issued by Pharmacist{pickup?.dispensedByName ? ` (${pickup.dispensedByName})` : ''}: {dispensedLabel} • {new Date(pickup?.dispensedAt || rx.updatedAt).toLocaleString()}
+                              </p>
+                            )}
+
+                            {pickup ? (
+                              <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
+                                    <span className="text-xs font-bold text-emerald-300">
+                                      {pickup.assignedByDoctor ? 'Doctor Assigned Pickup' : 'Pickup Assigned'}: {pickup.name} ({pickup.type})
+                                    </span>
+                                  </div>
+                                  <span className="text-xs font-mono font-black px-2.5 py-0.5 rounded-lg bg-emerald-600/30 border border-emerald-400/40 text-white">
+                                    Code: {pickup.pickupCode}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-slate-300">
+                                  {pickup.county ? `${pickup.county} County — ` : ''}{pickup.area} • {pickup.address} • {pickup.hours} • {pickup.phone}
+                                </p>
+
+                                {pickup.patientConfirmedAt ? (
+                                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-emerald-500/20">
+                                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300">
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      You confirmed picking up your drugs on {new Date(pickup.patientConfirmedAt).toLocaleString()}
+                                    </span>
+                                    {rx.status !== 'DISPENSED' && (
+                                      <span className="text-[10px] text-amber-300">
+                                        Audit trail awaits pharmacist dispensing confirmation.
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div className="pt-2 border-t border-emerald-500/20 flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-[11px] text-slate-200 font-medium">
+                                      Have you picked up your drugs at this {pickup.type === 'HOSPITAL' ? 'hospital' : 'chemist'}?
+                                      {rx.status !== 'DISPENSED' && (
+                                        <span className="block text-[10px] text-amber-300/90">
+                                          Note: Audit trail reads &ldquo;Dispensed&rdquo; only after the pharmacist issues the drugs.
+                                        </span>
+                                      )}
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        disabled={confirmingPickupId === rx.id}
+                                        onClick={() => handleConfirmDrugPickup(rx.id, true)}
+                                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11px] font-bold transition flex items-center gap-1"
+                                      >
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                        <span>{confirmingPickupId === rx.id ? 'Saving...' : 'Yes, Drugs Picked Up'}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={confirmingPickupId === rx.id}
+                                        onClick={() => handleConfirmDrugPickup(rx.id, false)}
+                                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 disabled:opacity-60 text-slate-200 text-[11px] font-semibold transition"
+                                      >
+                                        Not Yet
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
                               </div>
-                              <span className="text-xs font-mono font-black px-2.5 py-0.5 rounded-lg bg-emerald-600/30 border border-emerald-400/40 text-white">
-                                Code: {pickup.pickupCode}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-slate-300">
-                              {pickup.area} — {pickup.address} • {pickup.hours} • {pickup.phone}
-                            </p>
-                            <p className="text-[10px] text-emerald-200/80">
-                              Present your Pickup Code ({pickup.pickupCode}) and QR Prescription at the pharmacy counter.
-                            </p>
-                          </div>
-                        ) : (
-                          <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-[11px] text-amber-300">
-                              No pickup chemist or hospital selected yet. Choose one from the directory above.
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActivePickupRxId(rx.id);
-                                window.scrollTo({ top: 0, behavior: 'smooth' });
-                              }}
-                              className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold transition"
-                            >
-                              Choose Chemist / Hospital
-                            </button>
-                          </div>
+                            ) : rx.status === 'ISSUED' ? (
+                              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] text-amber-300">
+                                  No pickup chemist or hospital selected yet. Choose one from the directory above.
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActivePickupRxId(rx.id);
+                                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                                  }}
+                                  className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold transition"
+                                >
+                                  Choose Chemist / Hospital
+                                </button>
+                              </div>
+                            ) : null}
+                          </>
                         );
                       })()}
 

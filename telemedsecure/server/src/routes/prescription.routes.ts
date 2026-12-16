@@ -148,6 +148,7 @@ async function attachPrescriptionTrails(patientId: string, prescriptions: any[])
     const doctorVitalsRead = vitalsReads.filter(e => e.viewerId === rx.doctorId).slice(-1)[0] ?? null;
     const issueEvent = findEvent('ISSUE_PRESCRIPTION');
     const dispenseEvent = findEvent('DISPENSE_PRESCRIPTION');
+    const confirmPickupEvent = findEvent('PATIENT_CONFIRMED_DRUG_PICKUP');
     const revokeEvent = findEvent('REVOKE_PRESCRIPTION');
     const grantRedeemedEvent = grant
       ? (eventsByResource.get(`AccessGrant:${grant.id}`) ?? []).find(e => e.action === 'ACCESS_GRANT_REDEEMED')
@@ -155,8 +156,20 @@ async function attachPrescriptionTrails(patientId: string, prescriptions: any[])
     const grantEvent = grant ? (eventsByResource.get(`AccessGrant:${grant.id}`) ?? [])[0] : null;
     const vitalEvent = rxVitals ? (eventsByResource.get(`VitalSign:${rxVitals.id}`) ?? [])[0] : null;
 
+    let pickupInfo: any = null;
+    if (rx.statusReason && rx.statusReason.startsWith('PICKUP_JSON:')) {
+      try {
+        pickupInfo = JSON.parse(rx.statusReason.slice('PICKUP_JSON:'.length));
+      } catch {
+        pickupInfo = null;
+      }
+    }
+
     const doctorName = rx.doctor ? `Dr. ${rx.doctor.firstName} ${rx.doctor.lastName}` : 'Prescribing physician';
     const isDispensed = rx.status === PrescriptionStatus.DISPENSED;
+    const pharmacistDispensed =
+      isDispensed && Boolean(dispenseEvent && dispenseEvent.user?.role === Role.PHARMACIST);
+    const patientConfirmedPickup = Boolean(pickupInfo?.patientConfirmedAt || confirmPickupEvent);
     const isRevoked = rx.status === PrescriptionStatus.REVOKED;
 
     const stages: PrescriptionTrailStage[] = [
@@ -220,23 +233,46 @@ async function attachPrescriptionTrails(patientId: string, prescriptions: any[])
       {
         stage: 6,
         key: 'PHARMACIST_DISPENSED',
-        title: 'Pharmacist Verified & Dispensed',
-        description: 'A licensed pharmacist verified the signature and dispensed this medication.',
-        status: isDispensed ? 'COMPLETED' : 'PENDING',
-        actor: dispenseEvent?.user
-          ? `${dispenseEvent.user.firstName} ${dispenseEvent.user.lastName} (${dispenseEvent.user.role})`
-          : isDispensed
-            ? rx.statusReason || 'Clinical Pharmacist'
+        title: pharmacistDispensed ? 'Dispensed by Pharmacist' : 'Awaiting Pharmacist Dispensing',
+        description: pharmacistDispensed
+          ? 'The licensed pharmacist verified the Ed25519 signature and issued the prescribed drugs.'
+          : pickupInfo?.name
+            ? `Assigned to ${pickupInfo.name}. Audit trail reads Dispensed only after the pharmacist issues the drugs.`
+            : 'Audit trail will read Dispensed only after a licensed pharmacist issues the drugs.',
+        status: pharmacistDispensed ? 'COMPLETED' : 'PENDING',
+        actor: pharmacistDispensed && dispenseEvent?.user
+          ? `${dispenseEvent.user.firstName} ${dispenseEvent.user.lastName} (PHARMACIST)`
+          : pickupInfo?.name || null,
+        timestamp: pharmacistDispensed ? (dispenseEvent?.timestamp || rx.updatedAt) : null,
+        details: pharmacistDispensed
+          ? (pickupInfo?.dispensedNote || (!rx.statusReason?.startsWith('PICKUP_JSON:') ? rx.statusReason : null))
+          : isRevoked
+            ? 'Prescription was revoked before dispensing.'
             : null,
-        timestamp: dispenseEvent?.timestamp || (isDispensed ? rx.updatedAt : null),
-        details: isDispensed ? rx.statusReason : isRevoked ? 'Prescription was revoked before dispensing.' : null,
-        auditHash: dispenseEvent?.hash ?? null,
+        auditHash: pharmacistDispensed ? (dispenseEvent?.hash ?? null) : null,
+      },
+      {
+        stage: 7,
+        key: 'PATIENT_CONFIRMED_PICKUP',
+        title: 'Patient Confirmed Drug Pickup',
+        description: patientConfirmedPickup
+          ? 'Patient confirmed they collected the prescribed drugs from the assigned pharmacy/hospital.'
+          : 'Waiting for the patient to confirm they have picked up the prescribed drugs.',
+        status: patientConfirmedPickup ? 'COMPLETED' : 'PENDING',
+        actor: patientConfirmedPickup
+          ? (confirmPickupEvent?.user
+              ? `${confirmPickupEvent.user.firstName} ${confirmPickupEvent.user.lastName} (PATIENT)`
+              : 'Patient')
+          : null,
+        timestamp: pickupInfo?.patientConfirmedAt || confirmPickupEvent?.timestamp || null,
+        details: pickupInfo?.patientConfirmedNote || (pickupInfo?.name ? `Facility: ${pickupInfo.name}` : null),
+        auditHash: confirmPickupEvent?.hash ?? null,
       },
     ];
 
     if (isRevoked) {
       stages.push({
-        stage: 7,
+        stage: 8,
         key: 'PRESCRIPTION_REVOKED',
         title: 'Prescription Revoked',
         description: 'The prescribing doctor revoked this prescription; it is no longer dispensable.',
@@ -1019,11 +1055,28 @@ const dispensePrescriptionHandler = async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Prescription has already been dispensed' });
     }
 
+    let nextStatusReason = pharmacyNotes || 'Dispensed by pharmacist';
+    if (prescription.statusReason && prescription.statusReason.startsWith('PICKUP_JSON:')) {
+      try {
+        const existingPickup = JSON.parse(prescription.statusReason.slice('PICKUP_JSON:'.length));
+        nextStatusReason = `PICKUP_JSON:${JSON.stringify({
+          ...existingPickup,
+          dispensedById: user.id,
+          dispensedByName: `${user.firstName} ${user.lastName}`,
+          dispensedByRole: user.role,
+          dispensedNote: pharmacyNotes || 'Dispensed by pharmacist',
+          dispensedAt: new Date().toISOString(),
+        })}`;
+      } catch {
+        nextStatusReason = pharmacyNotes || 'Dispensed by pharmacist';
+      }
+    }
+
     const updated = await prisma.prescription.update({
       where: { id: prescriptionId },
       data: {
         status: PrescriptionStatus.DISPENSED,
-        statusReason: pharmacyNotes || 'Dispensed by pharmacy'
+        statusReason: nextStatusReason
       },
       include: {
         items: true,
@@ -1060,8 +1113,106 @@ const dispensePrescriptionHandler = async (req: Request, res: Response) => {
   }
 };
 
-router.post('/:id/dispense', requireRole([Role.DOCTOR, Role.NURSE, Role.PHARMACIST]), dispensePrescriptionHandler);
-router.patch('/:id/dispense', requireRole([Role.DOCTOR, Role.NURSE, Role.PHARMACIST]), dispensePrescriptionHandler);
+router.post('/:id/dispense', requireRole([Role.PHARMACIST]), dispensePrescriptionHandler);
+router.patch('/:id/dispense', requireRole([Role.PHARMACIST]), dispensePrescriptionHandler);
+
+// ==========================================
+// 6C. PATIENT CONFIRMS WHETHER THEY PICKED UP THE DRUGS
+// ==========================================
+router.post('/:id/confirm-pickup', requireRole([Role.PATIENT]), async (req: Request, res: Response) => {
+  try {
+    const prescriptionId = String(req.params.id);
+    const user = (req as any).user;
+    const { pickedUp = true, note } = req.body || {};
+
+    const prescription = await prisma.prescription.findUnique({
+      where: { id: prescriptionId },
+      include: {
+        consultation: { select: { patientId: true } },
+        doctor: { select: { id: true, firstName: true, lastName: true } },
+      },
+    });
+
+    if (!prescription) {
+      return res.status(404).json({ error: 'Prescription not found' });
+    }
+    if (prescription.consultation?.patientId !== user.id) {
+      return res.status(403).json({ error: 'You can only confirm pickup for your own prescriptions' });
+    }
+    if (prescription.status === PrescriptionStatus.REVOKED) {
+      return res.status(400).json({ error: 'Cannot confirm pickup for a revoked prescription' });
+    }
+
+    let existingPickup: any = {};
+    if (prescription.statusReason && prescription.statusReason.startsWith('PICKUP_JSON:')) {
+      try {
+        existingPickup = JSON.parse(prescription.statusReason.slice('PICKUP_JSON:'.length));
+      } catch {
+        existingPickup = {};
+      }
+    }
+
+    const updatedPickup = {
+      ...existingPickup,
+      ...(pickedUp
+        ? {
+            patientConfirmed: true,
+            patientConfirmedAt: new Date().toISOString(),
+            patientConfirmedNote: typeof note === 'string' && note.trim() ? note.trim() : 'Patient confirmed drug pickup',
+            patientReportedNotPickedUpAt: null,
+          }
+        : {
+            patientConfirmed: false,
+            patientConfirmedAt: null,
+            patientReportedNotPickedUpAt: new Date().toISOString(),
+            patientConfirmedNote: typeof note === 'string' && note.trim() ? note.trim() : 'Patient reported drugs not yet picked up',
+          }),
+    };
+
+    const updated = await prisma.prescription.update({
+      where: { id: prescriptionId },
+      data: {
+        statusReason: `PICKUP_JSON:${JSON.stringify(updatedPickup)}`,
+      },
+      include: {
+        items: true,
+        signature: true,
+      },
+    });
+
+    await createChainedAuditEvent({
+      action: pickedUp ? 'PATIENT_CONFIRMED_DRUG_PICKUP' : 'PATIENT_REPORTED_NOT_PICKED_UP',
+      resource: `Prescription:${prescriptionId}`,
+      userId: user.id,
+      ipAddress: req.ip || 'unknown',
+      userAgent: (req.headers['user-agent'] as string) || 'unknown',
+    });
+
+    if (prescription.doctorId) {
+      await notify({
+        userId: prescription.doctorId,
+        type: NotificationType.GENERIC,
+        title: pickedUp ? 'Patient confirmed medication pickup' : 'Patient has not picked up medication yet',
+        body: pickedUp
+          ? `${user.firstName} ${user.lastName} confirmed picking up prescription RX-${prescriptionId.slice(0, 8).toUpperCase()}${existingPickup?.name ? ` at ${existingPickup.name}` : ''}.`
+          : `${user.firstName} ${user.lastName} reported they have not yet picked up prescription RX-${prescriptionId.slice(0, 8).toUpperCase()}.`,
+        link: '/doctor?tab=eprescribe',
+      });
+    }
+
+    res.json({
+      message: pickedUp
+        ? prescription.status === PrescriptionStatus.DISPENSED
+          ? 'Pickup confirmed! Your prescription audit trail is complete.'
+          : 'Pickup recorded. Note: the audit trail will read Dispensed once the pharmacist confirms issuing the drugs.'
+        : 'Status updated: marked as not yet picked up and doctor notified.',
+      pickup: updatedPickup,
+      prescription: updated,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to confirm drug pickup', details: err.message });
+  }
+});
 
 // ==========================================
 // 6B. DOCTOR OR PATIENT ASSIGNS NEARBY CHEMIST / HOSPITAL FOR PICKUP
@@ -1232,9 +1383,8 @@ router.put('/:id/status', async (req: Request, res: Response) => {
 
     // Role-based permissions
     if (status === 'DISPENSED') {
-      const allowedRoles = [Role.PHARMACIST, Role.DOCTOR, Role.ADMIN];
-      if (!allowedRoles.includes(user.role)) {
-        return res.status(403).json({ error: 'Only a licensed Pharmacist, Doctor, or Admin can dispense prescriptions' });
+      if (user.role !== Role.PHARMACIST) {
+        return res.status(403).json({ error: 'Only a licensed Pharmacist can dispense prescriptions so the audit trail reads Dispensed' });
       }
     } else if (status === 'REVOKED') {
       if (user.role === Role.DOCTOR && prescription.doctorId !== user.id) {
