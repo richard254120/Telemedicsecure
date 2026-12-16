@@ -141,7 +141,7 @@ export default function PatientDashboard() {
   const [remoteSubmitBusy, setRemoteSubmitBusy] = useState(false);
   const [bookDoctorId, setBookDoctorId] = useState('');
   const [bookDate, setBookDate] = useState('');
-  const [bookTime, setBookTime] = useState('10:00');
+  const [bookTime, setBookTime] = useState('');
   const [bookReason, setBookReason] = useState('General Telehealth Consultation');
   const [bookSymptoms, setBookSymptoms] = useState('');
   const [bookNotes, setBookNotes] = useState('');
@@ -689,6 +689,7 @@ export default function PatientDashboard() {
         setBookTemp('');
         setBookSpo2('');
         setBookDate('');
+        setBookTime('');
         fetchPatientData();
         setTimeout(() => setActionMessage(null), 6000);
       } else {
