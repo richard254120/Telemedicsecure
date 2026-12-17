@@ -270,12 +270,12 @@ export default function Home() {
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden bg-slate-950 text-slate-100 selection:bg-cyan-500 selection:text-white">
       <div
-        className="pointer-events-none fixed inset-0 z-0 bg-cover bg-center bg-no-repeat brightness-[0.35] saturate-[0.55]"
+        className="pointer-events-none fixed inset-0 z-0 bg-cover bg-center bg-no-repeat brightness-[0.22] saturate-[0.4]"
         style={{ backgroundImage: `url(${bgImage})` }}
         aria-hidden="true"
       />
       <div
-        className="pointer-events-none fixed inset-0 z-0 bg-gradient-to-b from-slate-950/92 via-slate-950/88 to-slate-950/95"
+        className="pointer-events-none fixed inset-0 z-0 bg-gradient-to-b from-slate-950/95 via-slate-950/92 to-slate-950/97"
         aria-hidden="true"
       />
 
