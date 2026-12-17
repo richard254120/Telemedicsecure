@@ -483,11 +483,11 @@ export default function Login() {
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-center py-10 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
       {/* Full-screen background image */}
       <div
-        className="fixed inset-0 bg-cover bg-center bg-no-repeat brightness-110 pointer-events-none z-0 transition-all duration-300"
+        className="fixed inset-0 bg-cover bg-center bg-no-repeat brightness-95 saturate-[0.85] pointer-events-none z-0 transition-all duration-300"
         style={{ backgroundImage: `url(${activeSection === 'ADMIN' ? adminBg : bgImage})` }}
         aria-hidden="true"
       />
-      <div className="fixed inset-0 bg-slate-950/40 pointer-events-none z-0" aria-hidden="true" />
+      <div className="fixed inset-0 bg-gradient-to-b from-slate-950/80 via-slate-950/70 to-slate-950/85 pointer-events-none z-0" aria-hidden="true" />
 
       {/* Background ambient glow effects */}
       <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[500px] bg-cyan-500/10 rounded-full blur-3xl pointer-events-none z-0" />
@@ -510,7 +510,7 @@ export default function Login() {
 
       <div className="mt-6 sm:mx-auto sm:w-full sm:max-w-xl relative z-10 space-y-4">
         {/* Navigation Sections Bar */}
-        <div className="bg-slate-900/90 p-1.5 rounded-2xl border border-slate-800 shadow-xl grid grid-cols-3 sm:grid-cols-6 gap-1">
+        <div className="bg-slate-950/95 p-1.5 rounded-2xl border border-slate-600/80 shadow-xl grid grid-cols-3 sm:grid-cols-6 gap-1 backdrop-blur-md">
           {/* 1. Doctor */}
           <button
             type="button"
@@ -600,7 +600,7 @@ export default function Login() {
         </div>
 
         {/* Main Station Form Container */}
-        <div className="bg-slate-900/85 py-7 px-6 sm:px-9 shadow-2xl rounded-3xl border border-slate-800 backdrop-blur-xl transition">
+        <div className="bg-slate-950/95 py-7 px-6 sm:px-9 shadow-2xl rounded-3xl border border-slate-600/80 backdrop-blur-xl transition">
           {/* Section Banner Header */}
           <div className="mb-6 pb-4 border-b border-slate-800/80">
             <div className="flex items-center justify-between">

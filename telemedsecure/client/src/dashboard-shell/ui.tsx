@@ -79,18 +79,18 @@ export const Panel = React.memo(function Panel({
 }: PanelProps) {
   return (
     <section
-      className={`overflow-hidden rounded-2xl border border-slate-700/70 bg-slate-800/70 shadow-lg ${className}`}
+      className={`overflow-hidden rounded-2xl border border-slate-600/80 bg-slate-950/92 shadow-xl shadow-black/30 backdrop-blur-md ${className}`}
     >
       {(title || actions) && (
-        <header className="flex flex-col gap-3 border-b border-slate-700/70 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <header className="flex flex-col gap-3 border-b border-slate-700/80 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
             {title && (
               <h3 className="flex items-center gap-2 text-sm font-bold text-white">
-                {Icon && <Icon className="h-4 w-4 shrink-0 text-cyan-400" />}
+                {Icon && <Icon className="h-4 w-4 shrink-0 text-cyan-300" />}
                 <span className="truncate">{title}</span>
               </h3>
             )}
-            {description && <p className="mt-1 text-xs text-slate-400">{description}</p>}
+            {description && <p className="mt-1 text-xs text-slate-300">{description}</p>}
           </div>
           {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
         </header>
@@ -136,8 +136,8 @@ export interface MetricProps {
 export const Metric = React.memo(function Metric({ label, value, hint, tone = 'info', unreported = false }: MetricProps) {
   const missing = unreported || value === null || value === undefined;
   return (
-    <div className="rounded-2xl border border-slate-700/70 bg-slate-900/60 p-4">
-      <span className="block text-[10px] font-mono uppercase tracking-wider text-slate-400">{label}</span>
+    <div className="rounded-2xl border border-slate-600/80 bg-slate-950/90 p-4">
+      <span className="block text-[10px] font-mono uppercase tracking-wider text-slate-300">{label}</span>
       <span className={`mt-1 block text-xl font-black ${missing ? 'text-slate-500' : TONE_TEXT[tone]}`}>
         {missing ? 'Not reported' : typeof value === 'number' ? value.toLocaleString() : value}
       </span>

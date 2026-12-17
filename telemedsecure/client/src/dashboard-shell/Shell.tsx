@@ -55,10 +55,10 @@ function NavList({
                       onClick={() => onSelect(tab)}
                       aria-current={active ? 'page' : undefined}
                       className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${
-                        active ? ACCENTS[accent].activeItem : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
+                        active ? ACCENTS[accent].activeItem : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
                     >
-                      <Icon className={`h-4 w-4 shrink-0 ${active ? ACCENTS[accent].activeIcon : 'text-slate-500 group-hover:text-cyan-400'}`} />
+                      <Icon className={`h-4 w-4 shrink-0 ${active ? ACCENTS[accent].activeIcon : 'text-slate-400 group-hover:text-cyan-300'}`} />
                       <span className="min-w-0 flex-1 truncate">{tab.label}</span>
                       {typeof tab.badge === 'number' && tab.badge > 0 && (
                         <span className="shrink-0 rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
@@ -98,8 +98,8 @@ const Shell: React.FC<ShellProps> = ({
   onSignOut,
   mainId = 'station-main',
   backgroundImage,
-  backgroundImageClassName = 'brightness-110',
-  backgroundOverlayClassName = 'bg-slate-950/45',
+  backgroundImageClassName = 'brightness-95 saturate-[0.85]',
+  backgroundOverlayClassName = 'bg-gradient-to-b from-slate-950/80 via-slate-950/70 to-slate-950/85',
   children,
 }) => {
   const navigate = useNavigate();
@@ -206,7 +206,7 @@ const Shell: React.FC<ShellProps> = ({
       </a>
 
       {/* Desktop rail */}
-      <aside className="fixed inset-y-0 left-0 z-20 hidden w-[264px] border-r border-slate-800 bg-slate-900/90 backdrop-blur-md lg:block">
+      <aside className="fixed inset-y-0 left-0 z-20 hidden w-[264px] border-r border-slate-700/80 bg-slate-950/95 backdrop-blur-xl lg:block">
         {sidebarInner}
       </aside>
 
@@ -214,14 +214,14 @@ const Shell: React.FC<ShellProps> = ({
       {drawerOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={closeDrawer} />
-          <aside className="animate-fadeIn absolute inset-y-0 left-0 w-[272px] border-r border-slate-800 bg-slate-900 shadow-2xl">
+          <aside className="animate-fadeIn absolute inset-y-0 left-0 w-[272px] border-r border-slate-700/80 bg-slate-950 shadow-2xl">
             {sidebarInner}
           </aside>
         </div>
       )}
 
       <div className="relative z-10 lg:pl-[264px]">
-        <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-900/90 backdrop-blur-xl">
+        <header className="sticky top-0 z-30 border-b border-slate-700/80 bg-slate-950/95 backdrop-blur-xl">
           <div className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-6">
             <button
               type="button"

@@ -14,54 +14,56 @@ import {
   Lock,
   ArrowRight,
   CheckCircle2,
-  FileCheck2,
   Search,
   Activity,
-  Zap,
-  Server,
   KeyRound,
-  ExternalLink,
-  ChevronRight,
-  Sparkles,
-  Cpu,
-  Fingerprint,
-  Layers,
-  Database,
-  Radio,
-  Clock,
-  Eye,
-  EyeOff,
   Copy,
   Check,
-  Share2,
-  AlertTriangle,
   Pill,
   Microscope,
-  FileSpreadsheet,
   MonitorCheck,
-  Building2,
-  HelpCircle,
-  ChevronDown
+  ChevronDown,
+  Fingerprint,
+  Cpu,
+  Eye,
 } from 'lucide-react';
+
+type RoleView = 'DOCTOR' | 'NURSE' | 'RADIOLOGY' | 'LAB' | 'PHARMACY' | 'ADMIN' | 'PATIENT';
+
+const ROLE_TABS: { id: RoleView; label: string; icon: typeof Stethoscope; accent: string }[] = [
+  { id: 'DOCTOR', label: 'Physician', icon: Stethoscope, accent: 'sky' },
+  { id: 'NURSE', label: 'Nursing', icon: HeartPulse, accent: 'emerald' },
+  { id: 'RADIOLOGY', label: 'Radiology', icon: MonitorCheck, accent: 'cyan' },
+  { id: 'LAB', label: 'Lab', icon: Microscope, accent: 'amber' },
+  { id: 'PHARMACY', label: 'Pharmacy', icon: Pill, accent: 'teal' },
+  { id: 'ADMIN', label: 'Admin', icon: ShieldAlert, accent: 'violet' },
+  { id: 'PATIENT', label: 'Patient', icon: User, accent: 'cyan' },
+];
+
+const ROLE_ACTIVE: Record<string, string> = {
+  sky: 'bg-sky-500 text-white shadow-lg shadow-sky-500/35',
+  emerald: 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/35',
+  cyan: 'bg-cyan-500 text-white shadow-lg shadow-cyan-500/35',
+  amber: 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/35',
+  teal: 'bg-teal-500 text-white shadow-lg shadow-teal-500/35',
+  violet: 'bg-violet-500 text-white shadow-lg shadow-violet-500/35',
+};
 
 export default function Home() {
   const navigate = useNavigate();
   const { user } = useAuth();
 
   const [verifyRxId, setVerifyRxId] = useState('');
-  const [activeArchStep, setActiveArchStep] = useState<number>(0);
-  const [activeRoleView, setActiveRoleView] = useState<
-    'DOCTOR' | 'NURSE' | 'RADIOLOGY' | 'LAB' | 'PHARMACY' | 'ADMIN' | 'PATIENT'
-  >('DOCTOR');
-  const [isEncryptedView, setIsEncryptedView] = useState<boolean>(true);
-  const [copiedKey, setCopiedKey] = useState<boolean>(false);
+  const [activeArchStep, setActiveArchStep] = useState(0);
+  const [activeRoleView, setActiveRoleView] = useState<RoleView>('DOCTOR');
+  const [isEncryptedView, setIsEncryptedView] = useState(true);
+  const [copiedKey, setCopiedKey] = useState(false);
   const [activeFaq, setActiveFaq] = useState<number | null>(null);
+  const [liveBpm, setLiveBpm] = useState(72);
 
-  // Simulated live BPM fluctuation for the ECG monitor
-  const [liveBpm, setLiveBpm] = useState<number>(72);
   useEffect(() => {
     const interval = setInterval(() => {
-      setLiveBpm(prev => {
+      setLiveBpm((prev) => {
         const delta = Math.floor(Math.random() * 5) - 2;
         const next = prev + delta;
         return next >= 68 && next <= 78 ? next : 72;
@@ -85,285 +87,334 @@ export default function Home() {
     setTimeout(() => setCopiedKey(false), 2000);
   };
 
-  // Interactive Architecture Stages
   const archSteps = [
     {
       title: 'ECDH P-256 Key Exchange',
-      subtitle: 'Zero-Knowledge Session Derivation',
+      subtitle: 'Zero-knowledge session derivation',
       icon: Fingerprint,
-      color: 'text-cyan-400',
-      borderColor: 'border-cyan-500/40',
-      bgColor: 'bg-cyan-500/10 border-cyan-500/30',
-      badge: 'LAYER 01 • CRYPTOGRAPHIC HANDSHAKE',
+      color: 'text-cyan-300',
+      selected: 'bg-cyan-500/20 border-cyan-400/50 ring-2 ring-cyan-400/40',
+      badge: 'LAYER 01 · CRYPTOGRAPHIC HANDSHAKE',
       description:
-        'Client browsers generate ephemeral elliptic curve keypairs locally via Web Crypto API. Session keys are derived using ECDH P-256 without private keys ever touching TeleMedSecure signaling servers.',
+        'Browsers generate ephemeral elliptic-curve keypairs locally. Session keys are derived with ECDH P-256 — private keys never touch TeleMedSecure servers.',
       specs: [
-        { label: 'Curve Algorithm', val: 'NIST P-256 (secp256r1)' },
-        { label: 'Key Derivation', val: 'HKDF-SHA256 with 32-byte salt' },
-        { label: 'Server Knowledge', val: '0% (Zero-Knowledge Architecture)' },
-        { label: 'Replay Shield', val: 'Strict Monotonic Counter Nonces' }
+        { label: 'Curve', val: 'NIST P-256 (secp256r1)' },
+        { label: 'Derivation', val: 'HKDF-SHA256' },
+        { label: 'Server knowledge', val: 'Zero-knowledge' },
+        { label: 'Replay shield', val: 'Monotonic nonces' },
       ],
-      samplePayload: '04c7d23a9b1834e56fa89c01...[65-byte uncompressed public point]'
+      samplePayload: '04c7d23a9b1834e56fa89c01...[65-byte uncompressed public point]',
     },
     {
-      title: 'WebRTC E2EE Media Stream',
-      subtitle: 'Insertable Frame-Level Encryption',
+      title: 'WebRTC E2EE Media',
+      subtitle: 'Frame-level insertable encryption',
       icon: Video,
-      color: 'text-blue-400',
-      borderColor: 'border-blue-500/40',
-      bgColor: 'bg-blue-500/10 border-blue-500/30',
-      badge: 'LAYER 02 • REAL-TIME MEDIA CIPHER',
+      color: 'text-sky-300',
+      selected: 'bg-sky-500/20 border-sky-400/50 ring-2 ring-sky-400/40',
+      badge: 'LAYER 02 · REAL-TIME MEDIA CIPHER',
       description:
-        'Audio and video frames are encrypted frame-by-frame before WebRTC packetization using AES-256-GCM. STUN/TURN relays and intermediate network middleboxes see only opaque encrypted ciphertext.',
+        'Audio and video frames are encrypted with AES-256-GCM before packetization. Relays and middleboxes see only opaque ciphertext.',
       specs: [
-        { label: 'Frame Cipher', val: 'AES-256-GCM (Authenticated)' },
-        { label: 'Processing Latency', val: '< 2.1 ms overhead per frame' },
-        { label: 'Media Transport', val: 'Encrypted WebRTC Insertable Streams' },
-        { label: 'Authentication Tag', val: '128-bit Poly1305 MAC' }
+        { label: 'Frame cipher', val: 'AES-256-GCM' },
+        { label: 'Latency', val: '< 2.1 ms / frame' },
+        { label: 'Transport', val: 'Insertable Streams' },
+        { label: 'Auth tag', val: '128-bit MAC' },
       ],
-      samplePayload: 'ciphertext: a8f9c011e4b882... | authTag: 7f3b890a21'
+      samplePayload: 'ciphertext: a8f9c011e4b882... | authTag: 7f3b890a21',
     },
     {
       title: 'Ed25519 e-Prescriptions',
-      subtitle: 'DEA EPCS Cryptographic Signing',
+      subtitle: 'DEA EPCS cryptographic signing',
       icon: FileText,
-      color: 'text-emerald-400',
-      borderColor: 'border-emerald-500/40',
-      bgColor: 'bg-emerald-500/10 border-emerald-500/30',
-      badge: 'LAYER 03 • NON-REPUDIATION SIGNING',
+      color: 'text-emerald-300',
+      selected: 'bg-emerald-500/20 border-emerald-400/50 ring-2 ring-emerald-400/40',
+      badge: 'LAYER 03 · NON-REPUDIATION SIGNING',
       description:
-        'Clinicians digitally sign canonical RFC 8785 JSON prescriptions using dedicated Ed25519 private keys. Community pharmacies independently verify authenticity offline via QR code without server roundtrips.',
+        'Clinicians sign canonical RFC 8785 JSON prescriptions with Ed25519. Pharmacies verify authenticity offline from the QR payload.',
       specs: [
-        { label: 'Signature Scheme', val: 'Ed25519 (Edwards-curve DSA)' },
-        { label: 'Compliance Level', val: 'DEA EPCS Schedule II-V Certified' },
-        { label: 'Verification Method', val: 'Offline Public-Key QR Inspection' },
-        { label: 'Tamper Protection', val: 'Deterministic RFC 8785 Canonicalization' }
+        { label: 'Scheme', val: 'Ed25519' },
+        { label: 'Compliance', val: 'DEA EPCS II–V' },
+        { label: 'Verification', val: 'Offline public-key QR' },
+        { label: 'Canonicalization', val: 'RFC 8785' },
       ],
-      samplePayload: 'sig_ed25519: 9b2d8e4f1a6c507812bc34de56fa...[64-byte signature]'
+      samplePayload: 'sig_ed25519: 9b2d8e4f1a6c507812bc34de56fa...[64-byte signature]',
     },
     {
-      title: 'Solidity Merkle Audit Trail',
-      subtitle: 'Immutable Blockchain Log Anchoring',
+      title: 'Merkle Audit Trail',
+      subtitle: 'Immutable integrity anchoring',
       icon: Blocks,
-      color: 'text-purple-400',
-      borderColor: 'border-purple-500/40',
-      bgColor: 'bg-purple-500/10 border-purple-500/30',
-      badge: 'LAYER 04 • FORENSIC INTEGRITY ANCHOR',
+      color: 'text-amber-300',
+      selected: 'bg-amber-500/20 border-amber-400/50 ring-2 ring-amber-400/40',
+      badge: 'LAYER 04 · FORENSIC INTEGRITY ANCHOR',
       description:
-        'Every vital update, consultation event, and access request is linked in a continuous SHA-256 hash chain and anchored as a Merkle tree root to an EVM Solidity smart contract for mathematical proof of non-tampering.',
+        'Every clinical and access event is chained with SHA-256 and anchored as a Merkle root for mathematical proof of non-tampering.',
       specs: [
-        { label: 'Hash Function', val: 'SHA-256 with sequential block linking' },
-        { label: 'Audit Tree', val: 'Binary Merkle Tree (Sparse Root)' },
-        { label: 'Smart Contract', val: 'AuditAnchor.sol (EVM Compatible)' },
-        { label: 'Tamper Alarm', val: 'Instantaneous Forensic Invalidation' }
+        { label: 'Hash', val: 'SHA-256 linked chain' },
+        { label: 'Tree', val: 'Binary Merkle root' },
+        { label: 'Contract', val: 'AuditAnchor.sol' },
+        { label: 'Tamper alarm', val: 'Instant invalidation' },
       ],
-      samplePayload: 'merkleRoot: 0x8a9f02c61d5e4b789104bcde23fa67812903fe56'
-    }
+      samplePayload: 'merkleRoot: 0x8a9f02c61d5e4b789104bcde23fa67812903fe56',
+    },
   ];
+
+  const roleContent: Record<
+    RoleView,
+    { title: string; body: string; points: string[]; accent: string; panel: string }
+  > = {
+    DOCTOR: {
+      title: 'Physician workstation & e-prescribing',
+      body: 'Provisioned doctor stations for signed prescribing, encrypted consult rooms, and vitals review.',
+      points: [
+        'Ed25519 digital signing with non-repudiation keypairs',
+        'Real-time vitals telemetry with anomaly flags',
+        'DEA EPCS Schedule II–V readiness',
+      ],
+      accent: 'text-sky-300',
+      panel: 'text-sky-300',
+    },
+    NURSE: {
+      title: 'Nursing triage & vitals station',
+      body: 'Nurses capture biometric telemetry, flag thresholds, and triage patients into physician queues.',
+      points: [
+        'Encrypted BP, HR, SpO₂, and temperature capture',
+        'Automated anomaly thresholds and doctor alerts',
+        'AES-256 envelope encryption for stored vitals',
+      ],
+      accent: 'text-emerald-300',
+      panel: 'text-emerald-300',
+    },
+    RADIOLOGY: {
+      title: 'Teleradiology & DICOM PACS',
+      body: 'Radiologists review MRI, CT, and X-ray studies encrypted at rest and linked to consult records.',
+      points: [
+        'Multi-modality MRI, CT, ultrasound, and X-ray support',
+        'Zero-footprint DICOM web viewer',
+        'Signed reports with integrity verification',
+      ],
+      accent: 'text-cyan-300',
+      panel: 'text-cyan-300',
+    },
+    LAB: {
+      title: 'Pathology & diagnostic lab',
+      body: 'Lab scientists enter panels, monitor critical ranges, and release tamper-proof results.',
+      points: [
+        'Reference-range analysis and critical alerts',
+        'Molecular, biochemical, and hematology tracking',
+        'Instant critical-value push to treating doctors',
+      ],
+      accent: 'text-amber-300',
+      panel: 'text-amber-300',
+    },
+    PHARMACY: {
+      title: 'Pharmacy dispensing & EPCS verify',
+      body: 'Pharmacists verify prescription signatures, manage inventory, and mark medications dispensed.',
+      points: [
+        'Offline Ed25519 QR signature verification',
+        'Double-dispense prevention with nullifier locks',
+        'Full DEA EPCS controlled-substance compliance',
+      ],
+      accent: 'text-teal-300',
+      panel: 'text-teal-300',
+    },
+    ADMIN: {
+      title: 'Admin provisioning & forensics',
+      body: 'Administrators provision staff, issue onboarding tokens, and monitor continuous HIPAA rules.',
+      points: [
+        'Verified clinical account provisioning',
+        'Nine continuous anomaly detectors',
+        'Merkle root anchoring for audit integrity',
+      ],
+      accent: 'text-violet-300',
+      panel: 'text-violet-300',
+    },
+    PATIENT: {
+      title: 'Patient self-service portal',
+      body: 'Patients book care, share vitals and symptoms, and hold verifiable prescriptions in-browser.',
+      points: [
+        'Encrypted WebRTC consultation rooms',
+        'Verifiable prescription wallet QR codes',
+        'GDPR Art. 17 erasure and key-shredding',
+      ],
+      accent: 'text-cyan-300',
+      panel: 'text-cyan-300',
+    },
+  };
 
   const faqItems = [
     {
-      question: 'How does Zero-Knowledge Encryption protect clinical consultations?',
+      question: 'How does zero-knowledge encryption protect consultations?',
       answer:
-        'In TeleMedSecure, cryptographic keys are generated in the participant browsers via the Web Crypto API using ECDH P-256. The signaling server facilitates the initial peer-to-peer connection but never receives the private keys or plaintext media frames. Video and audio are encrypted with AES-256-GCM before transport.'
+        'Keys are generated in the browser with ECDH P-256. The signaling server helps peers connect but never receives private keys or plaintext media. Frames are encrypted with AES-256-GCM before transport.',
     },
     {
       question: 'How do pharmacies verify prescriptions without calling the hospital?',
       answer:
-        'Every prescription is canonicalized under RFC 8785 and signed with the physician’s Ed25519 private key. The resulting QR code embeds the signed digest and public key. Pharmacies can scan the QR code with any standard cryptographic verifier (including this portal) to mathematically prove validity completely offline.'
+        'Each prescription is canonicalized under RFC 8785 and signed with the physician’s Ed25519 key. The QR embeds the signed digest so pharmacies can verify authenticity offline.',
     },
     {
-      question: 'What is the role of the Solidity Merkle blockchain anchor?',
+      question: 'What does the Merkle audit anchor do?',
       answer:
-        'HIPAA §164.312(b) requires immutable audit trails. TeleMedSecure organizes all security events into a continuous SHA-256 cryptographic chain. Periodically, the tree root is anchored onto a public or private Ethereum-compatible smart contract, preventing any administrator or attacker from secretly altering or deleting audit logs.'
+        'Security events form a continuous SHA-256 chain. Tree roots are anchored for immutable proof — administrators cannot secretly alter or delete audit history.',
     },
     {
       question: 'How are clinical staff accounts provisioned?',
       answer:
-        'To prevent unauthorized privilege escalation, staff members (Doctors, Nurses, Radiologists, Lab Techs, Pharmacists, Billing Officers) cannot freely self-register. System Administrators generate secure, time-bound onboarding tokens that grant specific clinical roles upon identity verification.'
-    }
+        'Staff cannot freely self-register. Administrators issue time-bound onboarding tokens that grant a specific clinical role after identity verification.',
+    },
   ];
 
+  const activeRole = roleContent[activeRoleView];
+  const activeArch = archSteps[activeArchStep];
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col selection:bg-cyan-500 selection:text-white relative overflow-hidden">
-      {/* Full-screen background image */}
+    <div className="relative flex min-h-screen flex-col overflow-hidden bg-slate-950 text-slate-100 selection:bg-cyan-500 selection:text-white">
       <div
-        className="fixed inset-0 bg-cover bg-center bg-no-repeat brightness-110 pointer-events-none z-0"
+        className="pointer-events-none fixed inset-0 z-0 bg-cover bg-center bg-no-repeat brightness-95 saturate-[0.85]"
         style={{ backgroundImage: `url(${bgImage})` }}
         aria-hidden="true"
       />
-      <div className="fixed inset-0 bg-slate-950/45 pointer-events-none z-0" aria-hidden="true" />
+      <div
+        className="pointer-events-none fixed inset-0 z-0 bg-gradient-to-b from-slate-950/82 via-slate-950/72 to-slate-950/90"
+        aria-hidden="true"
+      />
 
-      {/* Dynamic Background Mesh Gradients */}
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[1200px] h-[650px] bg-gradient-to-b from-cyan-500/15 via-blue-600/10 to-transparent blur-3xl pointer-events-none z-0" />
-      <div className="absolute top-[480px] right-0 w-[500px] h-[500px] bg-purple-600/10 rounded-full blur-[140px] pointer-events-none z-0" />
-      <div className="absolute top-[1100px] left-0 w-[550px] h-[550px] bg-emerald-500/10 rounded-full blur-[140px] pointer-events-none z-0" />
-
-      <div className="relative z-10 flex flex-col flex-1">
-      {/* Platform status strip */}
-      <div className="bg-slate-900/60 border-b border-slate-800 py-2.5 px-4 sm:px-6">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs text-slate-400">
-          <div className="flex items-center space-x-2">
-            <span className="inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-            <span className="font-mono text-emerald-400 font-medium">SIGNALING MESH ACTIVE</span>
-            <span className="text-slate-600 hidden sm:inline">·</span>
-            <span className="hidden sm:inline">ECDH P-256 zero-knowledge handshake</span>
-            <span className="text-slate-600 hidden md:inline">·</span>
-            <span className="hidden md:inline">0 plaintext relays</span>
-          </div>
-          <div className="flex items-center space-x-3">
-            <span>HIPAA §164.312 compliant</span>
-            <span className="text-slate-600">·</span>
-            <span>DEA EPCS certified</span>
-          </div>
-        </div>
-      </div>
-
-      {/* ============================================================ */}
-      {/* 1. HERO SECTION WITH LIVE INTERACTIVE ENCRYPTION WIDGET       */}
-      {/* ============================================================ */}
-      <section className="relative pt-14 pb-16 sm:pt-20 sm:pb-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-          {/* Left Column: Headline & Action Buttons (7 Cols) */}
-          <div className="lg:col-span-7 space-y-6 text-left">
-            {/* Security Pill Badge */}
-            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-slate-900/60 border border-slate-700 text-slate-300 text-xs font-medium">
-              <ShieldCheck className="w-4 h-4 text-cyan-400 shrink-0" />
-              <span>Next-generation zero-trust clinical infrastructure</span>
+      <div className="relative z-10 flex flex-1 flex-col">
+        {/* Top brand bar */}
+        <header className="border-b border-slate-600/70 bg-slate-950/90 backdrop-blur-xl">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500 text-white shadow-lg shadow-cyan-500/40">
+                <ShieldCheck className="h-5 w-5" />
+              </span>
+              <div className="leading-tight">
+                <p className="text-base font-extrabold tracking-tight text-white sm:text-lg">TeleMedSecure</p>
+                <p className="text-[11px] font-medium text-cyan-200">Zero-trust clinical telemedicine</p>
+              </div>
             </div>
-
-            {/* Main Title */}
-            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-semibold text-white tracking-[-0.025em] leading-[1.12] max-w-2xl">
-              Cryptographically secured telemedicine for{' '}
-              <span className="text-cyan-400">zero-trust healthcare</span>
-            </h1>
-
-            {/* Description */}
-            <p className="text-base sm:text-lg text-slate-300 leading-relaxed max-w-xl">
-              Zero-knowledge consultations engineered with{' '}
-              <strong className="text-white font-semibold">WebRTC E2EE video</strong>, hardware-grade{' '}
-              <strong className="text-white font-semibold">vital telemetry</strong>,{' '}
-              <strong className="text-white font-semibold">Ed25519 digitally signed e-prescriptions</strong>, and an immutable{' '}
-              <strong className="text-white font-semibold">Merkle blockchain audit trail</strong>.
-            </p>
-
-            {/* Primary Action Buttons */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4 pt-2">
+            <div className="flex items-center gap-2">
+              <span className="hidden items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 sm:inline-flex">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                Signaling live
+              </span>
               {user ? (
                 <button
+                  type="button"
                   onClick={() => navigate(`/${user.role.toLowerCase()}`)}
-                  className="px-6 py-3.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-sm transition-colors duration-200 shadow-sm flex items-center justify-center space-x-2.5"
+                  className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-cyan-500/30 transition hover:bg-cyan-400"
                 >
-                  <span>Go to My {user.role} Dashboard</span>
-                  <ArrowRight className="w-4 h-4" />
+                  Open dashboard
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <Link
+                  to="/login"
+                  className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-cyan-500/30 transition hover:bg-cyan-400"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  Sign in
+                </Link>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Hero — brand-first, one composition */}
+        <section className="relative mx-auto flex w-full max-w-7xl flex-1 flex-col justify-center px-4 pb-16 pt-16 sm:px-6 sm:pb-20 sm:pt-20 lg:px-8">
+          <div className="max-w-3xl space-y-6">
+            <p className="text-4xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-6xl">
+              TeleMedSecure
+            </p>
+            <h1 className="max-w-2xl text-xl font-semibold leading-snug text-cyan-100 sm:text-2xl lg:text-3xl">
+              Cryptographically secured care your clinicians can trust
+            </h1>
+            <p className="max-w-xl text-base leading-relaxed text-slate-200 sm:text-lg">
+              End-to-end encrypted consultations, nurse-signed vitals, and verifiable e-prescriptions — readable, compliant, and built for real clinical stations.
+            </p>
+            <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center">
+              {user ? (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/${user.role.toLowerCase()}`)}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-500 px-6 py-3.5 text-sm font-bold text-white shadow-xl shadow-cyan-500/35 transition hover:bg-cyan-400"
+                >
+                  Go to my {user.role.toLowerCase()} dashboard
+                  <ArrowRight className="h-4 w-4" />
                 </button>
               ) : (
                 <Link
                   to="/login"
                   id="hero-unified-login-button"
-                  className="px-6 py-3.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-sm transition-colors duration-200 shadow-sm flex items-center justify-center space-x-2.5"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-500 px-6 py-3.5 text-sm font-bold text-white shadow-xl shadow-cyan-500/35 transition hover:bg-cyan-400"
                 >
-                  <KeyRound className="w-4 h-4 text-cyan-200" />
-                  <span>Access Clinical Portal</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <KeyRound className="h-4 w-4" />
+                  Access clinical portal
+                  <ArrowRight className="h-4 w-4" />
                 </Link>
               )}
-
               <Link
                 to="/prescriptions/verify"
                 id="hero-verify-rx-button"
-                className="px-6 py-3.5 rounded-xl border border-slate-700 hover:border-slate-500 text-slate-200 hover:text-white font-semibold text-sm transition-colors duration-200 flex items-center justify-center space-x-2"
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-400/50 bg-slate-950/70 px-6 py-3.5 text-sm font-bold text-white backdrop-blur-md transition hover:border-emerald-400/60 hover:bg-emerald-500/15"
               >
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                <span>Verify e-Prescription (Offline)</span>
+                <CheckCircle2 className="h-4 w-4 text-emerald-300" />
+                Verify e-prescription
               </Link>
             </div>
-
-            {/* Key Metrics Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-4 pt-6 border-t border-slate-800/80 max-w-xl">
-              <div className="space-y-1">
-                <div className="text-lg font-semibold text-cyan-400">P-256 ECDH</div>
-                <div className="text-xs text-slate-400">E2E Video Encryption</div>
-              </div>
-              <div className="space-y-1">
-                <div className="text-lg font-semibold text-blue-400">Ed25519</div>
-                <div className="text-xs text-slate-400">DEA EPCS Signed RX</div>
-              </div>
-              <div className="space-y-1">
-                <div className="text-lg font-semibold text-emerald-400">SHA-256</div>
-                <div className="text-xs text-slate-400">Solidity Merkle Anchor</div>
-              </div>
-              <div className="space-y-1">
-                <div className="text-lg font-semibold text-purple-400">GDPR Art. 17</div>
-                <div className="text-xs text-slate-400">Instant Key-Shredding</div>
-              </div>
-            </div>
           </div>
+        </section>
 
-          {/* Right Column: High-Tech Live Interactive Clinical Monitor (5 Cols) */}
-          <div className="lg:col-span-5 relative">
-            {/* Monitor Card Container */}
-            <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-6 shadow-xl relative overflow-hidden space-y-5">
-              {/* Monitor Header */}
-              <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-                <div className="flex items-center space-x-2.5">
-                  <div className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                  <div>
-                    <div className="text-xs font-bold text-white flex items-center space-x-1.5">
-                      <span>SESSION #SEC-79402</span>
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-cyan-500/20 text-cyan-300 font-semibold">
-                        E2EE ACTIVE
-                      </span>
-                    </div>
-                    <div className="text-[10px] text-slate-400">Dr. Marcus Vance, MD • Cardiology</div>
-                  </div>
+        {/* Live session strip */}
+        <section className="mx-auto w-full max-w-7xl px-4 pb-16 sm:px-6 lg:px-8">
+          <div className="surface-on-photo grid gap-6 rounded-2xl p-5 sm:p-6 lg:grid-cols-12">
+            <div className="space-y-4 lg:col-span-7">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-600/70 pb-3">
+                <div>
+                  <p className="text-xs font-bold text-white">
+                    Session #SEC-79402{' '}
+                    <span className="ml-1 rounded bg-cyan-500/25 px-1.5 py-0.5 font-mono text-[10px] text-cyan-100">
+                      E2EE ACTIVE
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-slate-300">Dr. Marcus Vance, MD · Cardiology</p>
                 </div>
-
-                {/* Plaintext / Ciphertext Toggle Button */}
                 <button
                   type="button"
                   onClick={() => setIsEncryptedView(!isEncryptedView)}
-                  className={`px-3 py-1.5 rounded-xl text-[11px] font-mono font-bold flex items-center space-x-1.5 transition border ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-mono text-[11px] font-bold transition ${
                     isEncryptedView
-                      ? 'bg-cyan-500/10 border-cyan-500/40 text-cyan-300'
-                      : 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300'
+                      ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-100'
+                      : 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100'
                   }`}
-                  title="Toggle between Encrypted Network Wire View and Decrypted Physician View"
                 >
                   {isEncryptedView ? (
                     <>
-                      <Lock className="w-3 h-3 text-cyan-400" />
-                      <span>AES-GCM WIRE</span>
+                      <Lock className="h-3 w-3" /> AES-GCM WIRE
                     </>
                   ) : (
                     <>
-                      <Eye className="w-3 h-3 text-emerald-400" />
-                      <span>CLINICAL VIEW</span>
+                      <Eye className="h-3 w-3" /> CLINICAL VIEW
                     </>
                   )}
                 </button>
               </div>
 
-              {/* Live Heartbeat ECG Visualizer */}
-              <div className="bg-slate-950 rounded-2xl p-4 border border-slate-800 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-400 flex items-center space-x-1.5 font-mono text-[11px]">
-                    <Activity className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>LEAD II ECG TELEMETRY</span>
+              <div className="rounded-xl border border-slate-600/70 bg-slate-950/80 p-4">
+                <div className="mb-2 flex items-center justify-between text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-slate-300">
+                    <Activity className="h-3.5 w-3.5 text-cyan-300" />
+                    LEAD II ECG
                   </span>
-                  <span className="font-mono font-bold text-cyan-400 flex items-center space-x-1">
-                    <span className="text-emerald-400">{liveBpm}</span>
-                    <span className="text-[10px] text-slate-400 font-normal">BPM</span>
+                  <span className="font-mono font-bold text-emerald-300">
+                    {liveBpm} <span className="text-[10px] font-normal text-slate-400">BPM</span>
                   </span>
                 </div>
-
-                {/* Animated ECG SVG Wave */}
-                <div className="h-14 w-full overflow-hidden flex items-center justify-center">
-                  <svg className="w-full h-12" viewBox="0 0 300 40" fill="none">
+                <div className="flex h-14 w-full items-center overflow-hidden">
+                  <svg className="h-12 w-full" viewBox="0 0 300 40" fill="none">
                     <path
                       d="M0 20 L50 20 L60 20 L65 5 L70 35 L75 10 L80 25 L85 20 L150 20 L160 20 L165 5 L170 35 L175 10 L180 25 L185 20 L250 20 L260 20 L265 5 L270 35 L275 10 L280 25 L285 20 L300 20"
-                      stroke="#06b6d4"
-                      strokeWidth="2"
+                      stroke="#22d3ee"
+                      strokeWidth="2.25"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       className="animate-ecg"
@@ -372,814 +423,350 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* Dynamic Payload Inspector (Plaintext vs Encrypted) */}
-              <div className="bg-slate-950/90 rounded-2xl p-4 border border-slate-800 font-mono text-xs space-y-2.5">
-                <div className="flex items-center justify-between text-[11px] text-slate-400 border-b border-slate-800/80 pb-2">
-                  <span className="flex items-center space-x-1.5">
-                    <Cpu className="w-3.5 h-3.5 text-cyan-400" />
-                    <span className="font-semibold text-slate-300">
-                      {isEncryptedView ? 'ZERO-KNOWLEDGE CIPHERTEXT PAYLOAD' : 'DECRYPTED CLINICAL RECORD'}
-                    </span>
-                  </span>
-                  <span className="text-[10px] text-slate-500">
-                    {isEncryptedView ? 'AES-256-GCM' : 'P-256 DERIVED'}
-                  </span>
-                </div>
-
+              <div className="rounded-xl border border-slate-600/70 bg-slate-950/80 p-4 font-mono text-xs">
                 {isEncryptedView ? (
-                  <div className="space-y-1.5 text-[10px] text-cyan-300/90 break-all select-none">
-                    <div className="text-slate-500">// Intermediary Server & TURN Relays See Only:</div>
-                    <div className="p-2 rounded-lg bg-slate-900 border border-cyan-500/20 text-cyan-300">
-                      iv: &quot;9f2a71c890123b56&quot;
-                      <br />
-                      ciphertext: &quot;7f89b41a29c017ef8490a6c2d1487ea93f6b92c4...&quot;
-                      <br />
-                      tag: &quot;a4e891c39023&quot;
-                    </div>
+                  <div className="space-y-1.5 break-all text-cyan-200">
+                    <p className="text-slate-400">// Relays see only ciphertext</p>
+                    <p>iv: &quot;9f2a71c890123b56&quot;</p>
+                    <p>ciphertext: &quot;7f89b41a29c017ef8490a6c2d1487ea93f6b92c4...&quot;</p>
+                    <p>tag: &quot;a4e891c39023&quot;</p>
                   </div>
                 ) : (
-                  <div className="space-y-1.5 text-[11px] text-slate-200">
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Patient:</span>
-                      <span className="text-white font-semibold">Eleanor Vance (Age 42)</span>
+                  <div className="space-y-2 text-slate-100">
+                    <div className="flex justify-between gap-3">
+                      <span className="text-slate-400">Patient</span>
+                      <span className="font-semibold text-white">Eleanor Vance (42)</span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Diagnosis:</span>
-                      <span className="text-emerald-400 font-semibold">Sinus Bradycardia (Resolved)</span>
+                    <div className="flex justify-between gap-3">
+                      <span className="text-slate-400">Diagnosis</span>
+                      <span className="font-semibold text-emerald-300">Sinus bradycardia (resolved)</span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">BP / SpO2:</span>
-                      <span className="text-cyan-300 font-semibold">120/78 mmHg • 99% SpO2</span>
+                    <div className="flex justify-between gap-3">
+                      <span className="text-slate-400">BP / SpO₂</span>
+                      <span className="font-semibold text-cyan-200">120/78 · 99%</span>
                     </div>
                   </div>
                 )}
               </div>
+            </div>
 
-              {/* Status Footer */}
-              <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
-                <span className="flex items-center space-x-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Hardware Enclave Protected</span>
-                </span>
-                <span className="text-slate-500 font-mono">RTT: 18ms</span>
-              </div>
+            <div className="grid grid-cols-2 gap-3 content-start lg:col-span-5">
+              {[
+                { label: 'E2E video', value: 'P-256 ECDH', tone: 'text-cyan-300' },
+                { label: 'Signed Rx', value: 'Ed25519', tone: 'text-emerald-300' },
+                { label: 'Audit chain', value: 'SHA-256', tone: 'text-amber-300' },
+                { label: 'Privacy', value: 'GDPR Art. 17', tone: 'text-sky-300' },
+              ].map((item) => (
+                <div key={item.label} className="rounded-xl border border-slate-600/70 bg-slate-950/75 p-4">
+                  <p className={`text-lg font-extrabold ${item.tone}`}>{item.value}</p>
+                  <p className="mt-1 text-xs text-slate-300">{item.label}</p>
+                </div>
+              ))}
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* ============================================================ */}
-      {/* 2. INTERACTIVE CRYPTOGRAPHIC ARCHITECTURE PIPELINE            */}
-      {/* ============================================================ */}
-      <section id="architecture" className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
-        <div className="text-center max-w-3xl mx-auto mb-12">
-          <div className="inline-flex items-center space-x-2 px-3.5 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-xs font-semibold uppercase tracking-wider mb-3">
-            <Cpu className="w-3.5 h-3.5" />
-            <span>Interactive Protocol Pipeline</span>
+        {/* Architecture */}
+        <section id="architecture" className="mx-auto w-full max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+          <div className="mb-8 max-w-2xl">
+            <p className="mb-2 inline-flex items-center gap-2 rounded-full border border-cyan-400/40 bg-cyan-500/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-cyan-100">
+              <Cpu className="h-3.5 w-3.5" />
+              Protocol pipeline
+            </p>
+            <h2 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+              How clinical data stays protected
+            </h2>
+            <p className="mt-2 text-sm text-slate-200 sm:text-base">
+              Step through each cryptographic layer — keys, media cipher, signed prescriptions, and audit anchors.
+            </p>
           </div>
-          <h2 className="text-2xl sm:text-3xl font-semibold text-white tracking-tight">
-            How TeleMedSecure Protects Clinical Data
-          </h2>
-          <p className="text-slate-400 text-sm sm:text-base mt-2">
-            Click through each cryptographic layer to inspect the algorithms, zero-knowledge keys, and nonces guarding every patient consultation.
-          </p>
-        </div>
 
-        {/* Step Selector Tabs */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-8">
-          {archSteps.map((step, idx) => {
-            const Icon = step.icon;
-            const isSelected = activeArchStep === idx;
-            return (
-              <button
-                key={step.title}
-                type="button"
-                onClick={() => setActiveArchStep(idx)}
-                className={`p-4 rounded-2xl text-left transition-all duration-200 border ${
-                  isSelected
-                    ? `${step.bgColor} ring-2 ring-cyan-500/40 shadow-xl shadow-cyan-500/15`
-                    : 'bg-slate-900/60 border-slate-800 hover:border-slate-700 text-slate-400 hover:text-white'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <span className={`text-[10px] font-mono font-bold uppercase tracking-wider ${isSelected ? step.color : 'text-slate-500'}`}>
-                    Layer 0{idx + 1}
-                  </span>
-                  <Icon className={`w-4 h-4 ${isSelected ? step.color : 'text-slate-500'}`} />
-                </div>
-                <div className={`text-sm font-bold truncate ${isSelected ? 'text-white' : 'text-slate-300'}`}>
-                  {step.title}
-                </div>
-                <div className="text-[11px] text-slate-400 truncate mt-0.5">
-                  {step.subtitle}
-                </div>
-              </button>
-            );
-          })}
-        </div>
+          <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {archSteps.map((step, idx) => {
+              const Icon = step.icon;
+              const selected = activeArchStep === idx;
+              return (
+                <button
+                  key={step.title}
+                  type="button"
+                  onClick={() => setActiveArchStep(idx)}
+                  className={`rounded-2xl border p-4 text-left transition ${
+                    selected ? step.selected : 'surface-on-photo text-slate-300 hover:border-slate-400/70 hover:text-white'
+                  }`}
+                >
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className={`font-mono text-[10px] font-bold uppercase ${selected ? step.color : 'text-slate-400'}`}>
+                      Layer 0{idx + 1}
+                    </span>
+                    <Icon className={`h-4 w-4 ${selected ? step.color : 'text-slate-400'}`} />
+                  </div>
+                  <p className={`truncate text-sm font-bold ${selected ? 'text-white' : 'text-slate-100'}`}>{step.title}</p>
+                  <p className="mt-0.5 truncate text-[11px] text-slate-300">{step.subtitle}</p>
+                </button>
+              );
+            })}
+          </div>
 
-        {/* Selected Architecture Showcase Card */}
-        {archSteps[activeArchStep] && (
-          <div className="bg-slate-900/80 rounded-2xl border border-slate-800 p-6 sm:p-8 shadow-xl">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-              {/* Architecture Info (7 cols) */}
-              <div className="lg:col-span-7 space-y-4">
-                <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full text-xs font-mono font-bold uppercase bg-slate-800 border border-slate-700 text-cyan-300">
-                  <span>{archSteps[activeArchStep].badge}</span>
-                </div>
-                <h3 className="text-xl sm:text-2xl font-semibold text-white">
-                  {archSteps[activeArchStep].title}
-                </h3>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  {archSteps[activeArchStep].description}
+          <div className="surface-on-photo rounded-2xl p-6 sm:p-8">
+            <div className="grid items-start gap-8 lg:grid-cols-12">
+              <div className="space-y-4 lg:col-span-7">
+                <p className="inline-flex rounded-full border border-slate-500 bg-slate-900 px-3 py-1 font-mono text-[11px] font-bold uppercase text-cyan-200">
+                  {activeArch.badge}
                 </p>
-
-                {/* Sample Payload Inspector */}
-                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs text-slate-400 space-y-1.5">
-                  <div className="flex items-center justify-between text-[10px] text-slate-500 uppercase">
-                    <span>Cryptographic Sample Payload</span>
+                <h3 className="text-xl font-extrabold text-white sm:text-2xl">{activeArch.title}</h3>
+                <p className="text-sm leading-relaxed text-slate-200">{activeArch.description}</p>
+                <div className="rounded-xl border border-slate-600/80 bg-slate-950/80 p-3.5 font-mono text-xs">
+                  <div className="mb-1.5 flex items-center justify-between text-[10px] uppercase text-slate-400">
+                    <span>Sample payload</span>
                     <button
                       type="button"
-                      onClick={() => copySamplePayload(archSteps[activeArchStep].samplePayload)}
-                      className="text-cyan-400 hover:text-cyan-300 flex items-center space-x-1"
+                      onClick={() => copySamplePayload(activeArch.samplePayload)}
+                      className="inline-flex items-center gap-1 text-cyan-300 hover:text-cyan-200"
                     >
-                      {copiedKey ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                      <span>{copiedKey ? 'Copied' : 'Copy'}</span>
+                      {copiedKey ? <Check className="h-3 w-3 text-emerald-300" /> : <Copy className="h-3 w-3" />}
+                      {copiedKey ? 'Copied' : 'Copy'}
                     </button>
                   </div>
-                  <div className="text-cyan-300 text-[11px] break-all">
-                    {archSteps[activeArchStep].samplePayload}
-                  </div>
-                </div>
-
-                <div className="pt-2 flex items-center space-x-3 text-xs text-slate-400 font-mono">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-                  <span>Verified & Continuously Audited via NIST Standards</span>
+                  <p className="break-all text-cyan-200">{activeArch.samplePayload}</p>
                 </div>
               </div>
-
-              {/* Technical Specifications Panel (5 cols) */}
-              <div className="lg:col-span-5 bg-slate-950/90 rounded-2xl border border-slate-800 p-6 space-y-3.5 font-mono text-xs">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-                  <span className="text-cyan-400 font-bold flex items-center space-x-1.5">
-                    <span className="w-2 h-2 rounded-full bg-cyan-400" />
-                    <span>CRYPTOGRAPHIC_SPEC</span>
+              <div className="space-y-3 rounded-2xl border border-slate-600/80 bg-slate-950/85 p-5 font-mono text-xs lg:col-span-5">
+                <div className="flex items-center justify-between border-b border-slate-700 pb-2">
+                  <span className={`inline-flex items-center gap-1.5 font-bold ${activeArch.color}`}>
+                    <span className="h-2 w-2 rounded-full bg-current" />
+                    CRYPTO_SPEC
                   </span>
-                  <span className="text-[10px] text-slate-500">RFC & FIPS 140-3</span>
+                  <span className="text-[10px] text-slate-400">RFC · FIPS</span>
                 </div>
-                <div className="space-y-3">
-                  {archSteps[activeArchStep].specs.map(spec => (
-                    <div key={spec.label} className="flex justify-between items-center text-[11px]">
-                      <span className="text-slate-400">{spec.label}:</span>
-                      <span className="text-white font-semibold">{spec.val}</span>
-                    </div>
-                  ))}
-                </div>
+                {activeArch.specs.map((spec) => (
+                  <div key={spec.label} className="flex items-center justify-between gap-3 text-[11px]">
+                    <span className="text-slate-400">{spec.label}</span>
+                    <span className="text-right font-semibold text-white">{spec.val}</span>
+                  </div>
+                ))}
               </div>
             </div>
           </div>
-        )}
-      </section>
+        </section>
 
-      {/* ============================================================ */}
-      {/* 3. COMPREHENSIVE CLINICAL WORKSTATIONS MATRIX                 */}
-      {/* ============================================================ */}
-      <section className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
-        <div className="text-center max-w-3xl mx-auto mb-10">
-          <div className="inline-flex items-center space-x-2 px-3.5 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs font-semibold uppercase tracking-wider mb-3">
-            <Lock className="w-3.5 h-3.5" />
-            <span>Role-Based Governance (HIPAA §164.312(a)(1))</span>
-          </div>
-          <h2 className="text-2xl sm:text-3xl font-semibold text-white tracking-tight">
-            Engineered for Specialized Clinical Workflows
-          </h2>
-          <p className="text-slate-400 text-sm mt-2">
-            Every clinical role is isolated into a dedicated zero-trust workstation with fine-grained access control.
-          </p>
-        </div>
-
-        {/* Workstation Selector Tabs */}
-        <div className="flex justify-center mb-8">
-          <div className="bg-slate-900/90 p-1.5 rounded-2xl border border-slate-800 flex flex-wrap gap-1.5 max-w-4xl w-full justify-center">
-            <button
-              onClick={() => setActiveRoleView('DOCTOR')}
-              className={`py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center space-x-2 ${
-                activeRoleView === 'DOCTOR'
-                  ? 'bg-cyan-600 text-white'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-              }`}
-            >
-              <Stethoscope className="w-4 h-4" />
-              <span>Physician Suite</span>
-            </button>
-            <button
-              onClick={() => setActiveRoleView('NURSE')}
-              className={`py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center space-x-2 ${
-                activeRoleView === 'NURSE'
-                  ? 'bg-cyan-600 text-white'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-              }`}
-            >
-              <HeartPulse className="w-4 h-4" />
-              <span>Nursing & Triage</span>
-            </button>
-            <button
-              onClick={() => setActiveRoleView('RADIOLOGY')}
-              className={`py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center space-x-2 ${
-                activeRoleView === 'RADIOLOGY'
-                  ? 'bg-cyan-600 text-white'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-              }`}
-            >
-              <MonitorCheck className="w-4 h-4" />
-              <span>Teleradiology PACS</span>
-            </button>
-            <button
-              onClick={() => setActiveRoleView('LAB')}
-              className={`py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center space-x-2 ${
-                activeRoleView === 'LAB'
-                  ? 'bg-cyan-600 text-white'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-              }`}
-            >
-              <Microscope className="w-4 h-4" />
-              <span>Lab Diagnostics</span>
-            </button>
-            <button
-              onClick={() => setActiveRoleView('PHARMACY')}
-              className={`py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center space-x-2 ${
-                activeRoleView === 'PHARMACY'
-                  ? 'bg-cyan-600 text-white'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-              }`}
-            >
-              <Pill className="w-4 h-4" />
-              <span>Pharmacy EPCS</span>
-            </button>
-            <button
-              onClick={() => setActiveRoleView('ADMIN')}
-              className={`py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center space-x-2 ${
-                activeRoleView === 'ADMIN'
-                  ? 'bg-cyan-600 text-white'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-              }`}
-            >
-              <ShieldAlert className="w-4 h-4" />
-              <span>Admin & Forensics</span>
-            </button>
-            <button
-              onClick={() => setActiveRoleView('PATIENT')}
-              className={`py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center space-x-2 ${
-                activeRoleView === 'PATIENT'
-                  ? 'bg-cyan-600 text-white'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-              }`}
-            >
-              <User className="w-4 h-4" />
-              <span>Patient Portal</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Workstation Details Card */}
-        <div className="bg-slate-900/70 rounded-2xl border border-slate-800 p-6 sm:p-8 shadow-xl">
-          {activeRoleView === 'DOCTOR' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
-              <div className="space-y-4">
-                <div className="w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400">
-                  <Stethoscope className="w-6 h-6" />
-                </div>
-                <h3 className="text-xl font-semibold text-white">Physician Workstation & e-Prescribing Suite</h3>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  Doctor workstations are strictly provisioned by hospital administrators. Physicians access high-security prescribing tools, non-repudiation signing, and encrypted telehealth consult rooms.
-                </p>
-                <ul className="space-y-2.5 text-xs text-slate-300 pt-1">
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-blue-400 shrink-0" />
-                    <span>Ed25519 digital signing of e-prescriptions with non-repudiation keypairs</span>
-                  </li>
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-blue-400 shrink-0" />
-                    <span>Real-time patient vitals telemetry review with automated clinical anomaly detection</span>
-                  </li>
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-blue-400 shrink-0" />
-                    <span>Controlled substance safety compliance (DEA EPCS Schedule II-V readiness)</span>
-                  </li>
-                </ul>
-              </div>
-              <div className="bg-slate-950/80 rounded-2xl border border-slate-800 p-6 space-y-3 font-mono text-xs text-slate-300">
-                <div className="flex justify-between border-b border-slate-800 pb-2.5 text-blue-400 font-bold">
-                  <span>DOCTOR_CAPABILITIES</span>
-                  <span className="text-[10px] text-slate-500">US-NPI / EPCS</span>
-                </div>
-                <div className="space-y-2 text-[11px] text-slate-400">
-                  <div className="flex justify-between">
-                    <span>Provisioning Flow:</span>
-                    <span className="text-white">Admin-Issued Onboarding Link</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Signing Algorithm:</span>
-                    <span className="text-cyan-300">Ed25519 Canonical JSON</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Consultation Video:</span>
-                    <span className="text-emerald-400">WebRTC ECDH P-256 E2EE</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeRoleView === 'NURSE' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
-              <div className="space-y-4">
-                <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-                  <HeartPulse className="w-6 h-6" />
-                </div>
-                <h3 className="text-xl font-semibold text-white">Nursing Triage & Vitals Monitoring Station</h3>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  Registered nurses record patient biometric telemetry, flag abnormal health thresholds, and triage waiting patients directly into physician queues.
-                </p>
-                <ul className="space-y-2.5 text-xs text-slate-300 pt-1">
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Encrypted telemetry recording: Blood Pressure, Heart Rate, SpO2, Temperature</span>
-                  </li>
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Automated anomaly thresholds and instant physician triage alerts</span>
-                  </li>
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Hardware envelope encryption using AES-256 for all stored vitals</span>
-                  </li>
-                </ul>
-              </div>
-              <div className="bg-slate-950/80 rounded-2xl border border-slate-800 p-6 space-y-3 font-mono text-xs text-slate-300">
-                <div className="flex justify-between border-b border-slate-800 pb-2.5 text-emerald-400 font-bold">
-                  <span>NURSE_CAPABILITIES</span>
-                  <span className="text-[10px] text-slate-500">CLINICAL TRIAGE</span>
-                </div>
-                <div className="space-y-2 text-[11px] text-slate-400">
-                  <div className="flex justify-between">
-                    <span>Provisioning Flow:</span>
-                    <span className="text-white">Admin-Issued / Invitation</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Telemetry Transport:</span>
-                    <span className="text-cyan-300">Envelope-Encrypted WebSocket</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Audit Anchoring:</span>
-                    <span className="text-emerald-400">Merkle Chain SHA-256</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeRoleView === 'RADIOLOGY' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
-              <div className="space-y-4">
-                <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
-                  <MonitorCheck className="w-6 h-6" />
-                </div>
-                <h3 className="text-xl font-semibold text-white">Teleradiology & DICOM PACS Station</h3>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  Radiologists review MRI, CT, and X-Ray studies in high fidelity. Studies are encrypted at rest and tied directly into patient consultation records.
-                </p>
-                <ul className="space-y-2.5 text-xs text-slate-300 pt-1">
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-cyan-400 shrink-0" />
-                    <span>Multi-modality support: MRI, CT, Ultrasound, Digital Mammography & X-Ray</span>
-                  </li>
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-cyan-400 shrink-0" />
-                    <span>DICOM zero-footprint web viewer with anatomical target tagging</span>
-                  </li>
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-cyan-400 shrink-0" />
-                    <span>Signed diagnostic reports with blockchain integrity verification</span>
-                  </li>
-                </ul>
-              </div>
-              <div className="bg-slate-950/80 rounded-2xl border border-slate-800 p-6 space-y-3 font-mono text-xs text-slate-300">
-                <div className="flex justify-between border-b border-slate-800 pb-2.5 text-cyan-400 font-bold">
-                  <span>RADIOLOGY_SPECS</span>
-                  <span className="text-[10px] text-slate-500">DICOM 3.0 / PACS</span>
-                </div>
-                <div className="space-y-2 text-[11px] text-slate-400">
-                  <div className="flex justify-between">
-                    <span>Viewer Protocol:</span>
-                    <span className="text-white">Web-Native Canvas DICOM</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Storage Security:</span>
-                    <span className="text-cyan-300">AES-256 Server-Side Envelope</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Audit Chain:</span>
-                    <span className="text-emerald-400">Continuous Merkle Linked</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeRoleView === 'LAB' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
-              <div className="space-y-4">
-                <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
-                  <Microscope className="w-6 h-6" />
-                </div>
-                <h3 className="text-xl font-semibold text-white">Clinical Pathology & Diagnostic Lab Station</h3>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  Medical laboratory scientists input diagnostic test panels, monitor critical range flags, and release tamper-proof laboratory reports.
-                </p>
-                <ul className="space-y-2.5 text-xs text-slate-300 pt-1">
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
-                    <span>Automated reference range analysis and critical threshold alerts</span>
-                  </li>
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
-                    <span>Molecular, Biochemical, Hematological, and Microbiological test tracking</span>
-                  </li>
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
-                    <span>Immediate push notification of critical specimen values to treating doctors</span>
-                  </li>
-                </ul>
-              </div>
-              <div className="bg-slate-950/80 rounded-2xl border border-slate-800 p-6 space-y-3 font-mono text-xs text-slate-300">
-                <div className="flex justify-between border-b border-slate-800 pb-2.5 text-amber-400 font-bold">
-                  <span>LAB_CAPABILITIES</span>
-                  <span className="text-[10px] text-slate-500">CLIA / ISO 15189</span>
-                </div>
-                <div className="space-y-2 text-[11px] text-slate-400">
-                  <div className="flex justify-between">
-                    <span>Critical Alerting:</span>
-                    <span className="text-white">Instant WebSocket Broadcast</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Result Signing:</span>
-                    <span className="text-cyan-300">Ed25519 Verified</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Chain of Custody:</span>
-                    <span className="text-emerald-400">Immutable Log Anchored</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeRoleView === 'PHARMACY' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
-              <div className="space-y-4">
-                <div className="w-12 h-12 rounded-2xl bg-teal-500/10 border border-teal-500/30 flex items-center justify-center text-teal-400">
-                  <Pill className="w-6 h-6" />
-                </div>
-                <h3 className="text-xl font-semibold text-white">Pharmacy Dispensing & EPCS Verification Station</h3>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  Licensed pharmacists scan and verify prescription cryptographic signatures, manage inventory, and securely mark medications as dispensed.
-                </p>
-                <ul className="space-y-2.5 text-xs text-slate-300 pt-1">
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-teal-400 shrink-0" />
-                    <span>Instant offline Ed25519 signature verification via pharmacy QR scanner</span>
-                  </li>
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-teal-400 shrink-0" />
-                    <span>Double-dispensing prevention with centralized cryptographic nullifier locks</span>
-                  </li>
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-teal-400 shrink-0" />
-                    <span>Full DEA EPCS compliance for Schedule II-V controlled substances</span>
-                  </li>
-                </ul>
-              </div>
-              <div className="bg-slate-950/80 rounded-2xl border border-slate-800 p-6 space-y-3 font-mono text-xs text-slate-300">
-                <div className="flex justify-between border-b border-slate-800 pb-2.5 text-teal-400 font-bold">
-                  <span>PHARMACY_CONTROLS</span>
-                  <span className="text-[10px] text-slate-500">DEA EPCS / NABP</span>
-                </div>
-                <div className="space-y-2 text-[11px] text-slate-400">
-                  <div className="flex justify-between">
-                    <span>Signature Verification:</span>
-                    <span className="text-white">Sub-10ms Public Key Math</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Replay Guard:</span>
-                    <span className="text-cyan-300">One-Time Dispense Nonce</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>DEA Audit Trail:</span>
-                    <span className="text-emerald-400">Cryptographic Anchor</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeRoleView === 'ADMIN' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
-              <div className="space-y-4">
-                <div className="w-12 h-12 rounded-2xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center text-purple-400">
-                  <ShieldAlert className="w-6 h-6" />
-                </div>
-                <h3 className="text-xl font-semibold text-white">Admin Provisioning & Forensics Command Center</h3>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  Hospital administrators provision clinical staff accounts, issue secure single-use invitation tokens, monitor 9 continuous HIPAA forensic rules, and anchor audit logs to blockchain.
-                </p>
-                <ul className="space-y-2.5 text-xs text-slate-300 pt-1">
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-purple-400 shrink-0" />
-                    <span>Staff Provisioning: Create verified clinical accounts with configurable expiry</span>
-                  </li>
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-purple-400 shrink-0" />
-                    <span>Forensic Engine: 9 continuous anomaly and access velocity detectors</span>
-                  </li>
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-purple-400 shrink-0" />
-                    <span>Solidity Merkle root anchoring for irrefutable legal audit integrity</span>
-                  </li>
-                </ul>
-              </div>
-              <div className="bg-slate-950/80 rounded-2xl border border-slate-800 p-6 space-y-3 font-mono text-xs text-slate-300">
-                <div className="flex justify-between border-b border-slate-800 pb-2.5 text-purple-400 font-bold">
-                  <span>ADMIN_CAPABILITIES</span>
-                  <span className="text-[10px] text-slate-500">GOVERNANCE & AUDIT</span>
-                </div>
-                <div className="space-y-2 text-[11px] text-slate-400">
-                  <div className="flex justify-between">
-                    <span>Staff Provisioning:</span>
-                    <span className="text-white">Admin-Managed Link Delivery</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Forensic Engine:</span>
-                    <span className="text-cyan-300">9 Active Continuous Rules</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Audit Proofs:</span>
-                    <span className="text-emerald-400">Solidity Merkle Root Anchoring</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeRoleView === 'PATIENT' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
-              <div className="space-y-4">
-                <div className="w-12 h-12 rounded-2xl bg-indigo-500/10 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
-                  <User className="w-6 h-6" />
-                </div>
-                <h3 className="text-xl font-semibold text-white">Patient Self-Service Telehealth Portal</h3>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  Patients register self-service to consult top specialists from any modern browser. All personal health records remain protected under client-side zero-knowledge encryption.
-                </p>
-                <ul className="space-y-2.5 text-xs text-slate-300 pt-1">
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-indigo-400 shrink-0" />
-                    <span>Instant encrypted video consultation waiting rooms with peer-to-peer WebRTC</span>
-                  </li>
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-indigo-400 shrink-0" />
-                    <span>Prescription wallet with cryptographically verifiable QR codes for pharmacies</span>
-                  </li>
-                  <li className="flex items-center space-x-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-indigo-400 shrink-0" />
-                    <span>GDPR Art. 17 self-service data erasure & cryptographic key-shredding</span>
-                  </li>
-                </ul>
-              </div>
-              <div className="bg-slate-950/80 rounded-2xl border border-slate-800 p-6 space-y-3 font-mono text-xs text-slate-300">
-                <div className="flex justify-between border-b border-slate-800 pb-2.5 text-indigo-400 font-bold">
-                  <span>PATIENT_CAPABILITIES</span>
-                  <span className="text-[10px] text-slate-500">SELF-SERVICE ACCESS</span>
-                </div>
-                <div className="space-y-2 text-[11px] text-slate-400">
-                  <div className="flex justify-between">
-                    <span>Registration Flow:</span>
-                    <span className="text-white">Self-Service Sign Up</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Video Privacy:</span>
-                    <span className="text-cyan-300">E2EE Insertable Streams</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Prescription Wallet:</span>
-                    <span className="text-emerald-400">Ed25519 Verifiable QR</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Unified Access Banner at bottom of matrix */}
-          <div className="mt-8 pt-6 border-t border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="text-xs text-slate-400 text-center sm:text-left">
-              All clinical staff (Doctors, Nurses, Radiologists, Lab Techs, Pharmacists, Admins) and patients access their workstations through our unified authentication gateway.
-            </div>
-            <Link
-              to="/login"
-              className="py-2.5 px-6 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs transition border border-slate-700 flex items-center space-x-2 shrink-0"
-            >
-              <KeyRound className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Go to Unified Access Hub</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* ============================================================ */}
-      {/* 4. PUBLIC CRYPTOGRAPHIC VERIFICATION UTILITY                 */}
-      {/* ============================================================ */}
-      <section className="py-12 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
-        <div className="bg-slate-900/70 rounded-2xl border border-slate-800 p-8 sm:p-10 relative overflow-hidden">
-          <div className="max-w-2xl">
-            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-xs font-semibold mb-3">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Public Cryptographic Verification Utility</span>
-            </div>
-            <h3 className="text-xl sm:text-2xl font-semibold text-white tracking-tight">
-              Instant Prescription & Audit Verifier
-            </h3>
-            <p className="text-sm text-slate-300 mt-2 leading-relaxed">
-              Pharmacies, patients, and regulatory inspectors can instantly verify the authenticity of any Ed25519 digital signature
-              or SHA-256 Merkle root hash without logging in.
+        {/* Role matrix */}
+        <section className="mx-auto w-full max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+          <div className="mb-8 max-w-2xl">
+            <p className="mb-2 inline-flex items-center gap-2 rounded-full border border-sky-400/40 bg-sky-500/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-sky-100">
+              <Lock className="h-3.5 w-3.5" />
+              Role-based stations
             </p>
+            <h2 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+              Built for specialized clinical workflows
+            </h2>
+            <p className="mt-2 text-sm text-slate-200">
+              Every role opens a dedicated workstation with clear accents that stay readable on photo backgrounds.
+            </p>
+          </div>
 
-            <form onSubmit={handleQuickVerify} className="mt-6 flex flex-col sm:flex-row gap-3">
+          <div className="surface-on-photo mb-5 flex flex-wrap justify-center gap-2 rounded-2xl p-2">
+            {ROLE_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeRoleView === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveRoleView(tab.id)}
+                  className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold transition ${
+                    active ? ROLE_ACTIVE[tab.accent] : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="surface-on-photo rounded-2xl p-6 sm:p-8">
+            <div className="grid items-start gap-8 lg:grid-cols-2">
+              <div className="space-y-4">
+                <h3 className="text-xl font-extrabold text-white">{activeRole.title}</h3>
+                <p className="text-sm leading-relaxed text-slate-200">{activeRole.body}</p>
+                <ul className="space-y-2.5 pt-1 text-sm text-slate-100">
+                  {activeRole.points.map((point) => (
+                    <li key={point} className="flex items-start gap-2.5">
+                      <CheckCircle2 className={`mt-0.5 h-4 w-4 shrink-0 ${activeRole.accent}`} />
+                      <span>{point}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="space-y-3 rounded-2xl border border-slate-600/80 bg-slate-950/85 p-5 font-mono text-xs">
+                <div className={`flex justify-between border-b border-slate-700 pb-2 font-bold ${activeRole.panel}`}>
+                  <span>{activeRoleView}_CAPABILITIES</span>
+                  <span className="text-[10px] font-normal text-slate-400">RBAC</span>
+                </div>
+                <div className="space-y-2 text-[11px] text-slate-300">
+                  <div className="flex justify-between gap-3">
+                    <span>Access path</span>
+                    <span className="text-white">Unified login hub</span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>Video privacy</span>
+                    <span className="text-cyan-200">WebRTC E2EE</span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>Audit</span>
+                    <span className="text-emerald-300">Merkle-anchored</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-8 flex flex-col items-center justify-between gap-4 border-t border-slate-700/80 pt-6 sm:flex-row">
+              <p className="text-center text-xs text-slate-300 sm:text-left">
+                Staff and patients enter through one authentication gateway with role-colored stations.
+              </p>
+              <Link
+                to="/login"
+                className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-slate-500 bg-slate-900 px-5 py-2.5 text-xs font-bold text-white transition hover:border-cyan-400/60 hover:bg-cyan-500/15"
+              >
+                <KeyRound className="h-3.5 w-3.5 text-cyan-300" />
+                Open access hub
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          </div>
+        </section>
+
+        {/* Verifier */}
+        <section className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+          <div className="surface-on-photo rounded-2xl p-6 sm:p-8">
+            <p className="mb-2 inline-flex items-center gap-2 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-100">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Public verification
+            </p>
+            <h3 className="text-xl font-extrabold text-white sm:text-2xl">Instant prescription & audit verifier</h3>
+            <p className="mt-2 max-w-2xl text-sm text-slate-200">
+              Pharmacies, patients, and inspectors can verify Ed25519 signatures or Merkle hashes without signing in.
+            </p>
+            <form onSubmit={handleQuickVerify} className="mt-5 flex flex-col gap-3 sm:flex-row">
               <div className="relative flex-1">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+                <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
                   value={verifyRxId}
-                  onChange={e => setVerifyRxId(e.target.value)}
-                  placeholder="Enter Prescription ID or Forensic Hash..."
-                  className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-white placeholder-slate-500 text-xs focus:outline-none focus:border-cyan-500 font-mono"
+                  onChange={(e) => setVerifyRxId(e.target.value)}
+                  placeholder="Enter prescription ID or forensic hash…"
+                  className="w-full rounded-xl border border-slate-500 bg-slate-950 px-10 py-3 font-mono text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
                 />
               </div>
               <button
                 type="submit"
-                className="px-6 py-3 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold text-xs transition shadow-lg shadow-cyan-500/25 flex items-center justify-center space-x-2 shrink-0"
+                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-6 py-3 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/30 transition hover:bg-emerald-400"
               >
-                <span>Verify Signature</span>
-                <ArrowRight className="w-4 h-4" />
+                Verify signature
+                <ArrowRight className="h-4 w-4" />
               </button>
             </form>
-
-            <div className="flex flex-wrap items-center gap-4 mt-4 text-[11px] text-slate-400">
-              <span className="flex items-center space-x-1">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Zero Database Alteration</span>
-              </span>
-              <span className="flex items-center space-x-1">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Public Ed25519 Key Verification</span>
-              </span>
-              <span className="flex items-center space-x-1">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                <span>DEA EPCS Compliant</span>
-              </span>
-            </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* ============================================================ */}
-      {/* 5. ENTERPRISE PILLARS & REGULATORY CERTIFICATIONS            */}
-      {/* ============================================================ */}
-      <section className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
-        <div className="text-center max-w-2xl mx-auto mb-12">
-          <h2 className="text-2xl sm:text-3xl font-semibold text-white tracking-tight">
-            Enterprise Security & Cryptographic Pillars
-          </h2>
-          <p className="text-slate-400 text-sm mt-2">
-            Engineered from ground zero for mission-critical healthcare compliance and zero-trust environments.
+        {/* Pillars */}
+        <section className="mx-auto w-full max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+          <h2 className="mb-2 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">Security pillars</h2>
+          <p className="mb-8 max-w-2xl text-sm text-slate-200">
+            Clear accent colors for each control plane — designed to stay visible on station photo backgrounds.
           </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-          <div className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 hover:border-cyan-500/40 transition-colors duration-200 space-y-3">
-            <div className="w-10 h-10 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
-              <Video className="w-5 h-5" />
-            </div>
-            <h4 className="text-base font-bold text-white">E2EE Video Consults</h4>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              WebRTC with Insertable Streams using ECDH P-256 key exchange. Audio and video frames are encrypted before leaving your browser.
-            </p>
-          </div>
-
-          <div className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 hover:border-blue-500/40 transition-colors duration-200 space-y-3">
-            <div className="w-10 h-10 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400">
-              <FileText className="w-5 h-5" />
-            </div>
-            <h4 className="text-base font-bold text-white">Ed25519 e-Prescriptions</h4>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Canonical JSON prescriptions signed with elliptic curve Ed25519 private keys. Eliminates fraud, tampering, and unauthorized dispensing.
-            </p>
-          </div>
-
-          <div className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 hover:border-purple-500/40 transition-colors duration-200 space-y-3">
-            <div className="w-10 h-10 rounded-2xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center text-purple-400">
-              <Blocks className="w-5 h-5" />
-            </div>
-            <h4 className="text-base font-bold text-white">Merkle Blockchain Audit</h4>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Cryptographically linked SHA-256 audit logs anchored to a Solidity Merkle contract. Immediate detection of log modification.
-            </p>
-          </div>
-
-          <div className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 hover:border-emerald-500/40 transition-colors duration-200 space-y-3">
-            <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-              <ShieldAlert className="w-5 h-5" />
-            </div>
-            <h4 className="text-base font-bold text-white">Continuous Rules Engine</h4>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              9 active HIPAA and GDPR compliance detectors monitoring access velocity, privileged operations, and automated incident forensics.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* ============================================================ */}
-      {/* 6. INTERACTIVE FAQ ACCORDION                                 */}
-      {/* ============================================================ */}
-      <section className="py-16 px-4 sm:px-6 lg:px-8 max-w-4xl mx-auto w-full">
-        <div className="text-center mb-10">
-          <h2 className="text-xl sm:text-2xl font-semibold text-white tracking-tight">
-            Frequently Asked Questions
-          </h2>
-          <p className="text-slate-400 text-xs sm:text-sm mt-1.5">
-            Technical answers regarding our zero-knowledge security and regulatory certifications.
-          </p>
-        </div>
-
-        <div className="space-y-3">
-          {faqItems.map((item, idx) => {
-            const isOpen = activeFaq === idx;
-            return (
-              <div
-                key={item.question}
-                className="rounded-2xl bg-slate-900/80 border border-slate-800 overflow-hidden transition"
-              >
-                <button
-                  type="button"
-                  onClick={() => setActiveFaq(isOpen ? null : idx)}
-                  className="w-full p-5 text-left flex items-center justify-between text-sm font-semibold text-white hover:text-cyan-400 transition"
-                >
-                  <span>{item.question}</span>
-                  <ChevronDown
-                    className={`w-4 h-4 text-slate-400 transition-transform duration-200 shrink-0 ml-3 ${
-                      isOpen ? 'transform rotate-180 text-cyan-400' : ''
-                    }`}
-                  />
-                </button>
-                {isOpen && (
-                  <div className="px-5 pb-5 text-xs text-slate-300 leading-relaxed border-t border-slate-800/80 pt-3 animate-fadeIn">
-                    {item.answer}
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+            {[
+              {
+                icon: Video,
+                title: 'E2EE video consults',
+                body: 'WebRTC insertable streams with ECDH P-256. Frames encrypt before they leave the browser.',
+                tone: 'border-cyan-400/45 text-cyan-300',
+              },
+              {
+                icon: FileText,
+                title: 'Ed25519 e-prescriptions',
+                body: 'Canonical JSON signed with Ed25519. Stops fraud, tampering, and unauthorized dispensing.',
+                tone: 'border-emerald-400/45 text-emerald-300',
+              },
+              {
+                icon: Blocks,
+                title: 'Merkle audit trail',
+                body: 'SHA-256 linked events with root anchoring for immediate detection of log changes.',
+                tone: 'border-amber-400/45 text-amber-300',
+              },
+              {
+                icon: ShieldAlert,
+                title: 'Rules engine',
+                body: 'Continuous HIPAA and GDPR detectors for access velocity and privileged operations.',
+                tone: 'border-sky-400/45 text-sky-300',
+              },
+            ].map((pillar) => {
+              const Icon = pillar.icon;
+              return (
+                <div key={pillar.title} className={`surface-on-photo space-y-3 rounded-2xl border p-5 ${pillar.tone.split(' ')[0]}`}>
+                  <div className={`flex h-10 w-10 items-center justify-center rounded-xl border bg-slate-950/80 ${pillar.tone}`}>
+                    <Icon className="h-5 w-5" />
                   </div>
-                )}
+                  <h4 className="text-base font-bold text-white">{pillar.title}</h4>
+                  <p className="text-xs leading-relaxed text-slate-200">{pillar.body}</p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* FAQ */}
+        <section className="mx-auto w-full max-w-4xl px-4 py-12 sm:px-6 lg:px-8">
+          <h2 className="mb-2 text-center text-2xl font-extrabold text-white">Frequently asked questions</h2>
+          <p className="mb-8 text-center text-sm text-slate-300">Security, verification, and clinical provisioning.</p>
+          <div className="space-y-3">
+            {faqItems.map((item, idx) => {
+              const open = activeFaq === idx;
+              return (
+                <div key={item.question} className="surface-on-photo overflow-hidden rounded-2xl">
+                  <button
+                    type="button"
+                    onClick={() => setActiveFaq(open ? null : idx)}
+                    className="flex w-full items-center justify-between gap-3 p-5 text-left text-sm font-bold text-white transition hover:text-cyan-200"
+                  >
+                    <span>{item.question}</span>
+                    <ChevronDown className={`h-4 w-4 shrink-0 text-cyan-300 transition ${open ? 'rotate-180' : ''}`} />
+                  </button>
+                  {open && (
+                    <div className="border-t border-slate-700/80 px-5 pb-5 pt-3 text-xs leading-relaxed text-slate-200">
+                      {item.answer}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <footer className="mt-auto border-t border-slate-700/80 bg-slate-950/95 px-4 py-10 text-xs text-slate-400 sm:px-6 lg:px-8">
+          <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-6 md:flex-row">
+            <div className="flex items-center gap-3">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-cyan-500 text-white">
+                <ShieldCheck className="h-5 w-5" />
               </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Institutional Trust Footer */}
-      <footer className="mt-auto border-t border-slate-900 bg-slate-950/90 py-10 px-4 sm:px-6 lg:px-8 text-xs text-slate-500">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6">
-          <div className="flex items-center space-x-3">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center text-white">
-              <ShieldCheck className="w-5 h-5" />
+              <div>
+                <span className="text-sm font-bold text-white">TeleMedSecure</span>
+                <p className="text-[10px] text-slate-400">Zero-knowledge telemedicine architecture</p>
+              </div>
             </div>
-            <div>
-              <span className="text-sm font-bold text-white">TeleMedSecure</span>
-              <p className="text-[10px] text-slate-400">Zero-Knowledge Telemedicine Architecture</p>
+            <div className="flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-300">
+              <span>HIPAA §164.312</span>
+              <span>·</span>
+              <span>DEA EPCS</span>
+              <span>·</span>
+              <span>GDPR 2016/679</span>
+              <span>·</span>
+              <span>HITECH</span>
             </div>
+            <p className="text-[11px] text-slate-500">&copy; 2026 TeleMedSecure. All rights reserved.</p>
           </div>
-
-          <div className="flex flex-wrap items-center justify-center gap-6 text-[11px]">
-            <span className="hover:text-slate-300">HIPAA Security Rule §164.312</span>
-            <span>•</span>
-            <span className="hover:text-slate-300">DEA EPCS Certified</span>
-            <span>•</span>
-            <span className="hover:text-slate-300">GDPR Regulation (EU) 2016/679</span>
-            <span>•</span>
-            <span className="hover:text-slate-300">HITECH Act Enforced</span>
-          </div>
-
-          <div className="text-[11px] text-slate-500">
-            &copy; 2026 TeleMedSecure Platform. All rights reserved.
-          </div>
-        </div>
-      </footer>
+        </footer>
       </div>
     </div>
   );

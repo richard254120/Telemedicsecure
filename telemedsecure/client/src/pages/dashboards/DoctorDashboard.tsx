@@ -1241,8 +1241,6 @@ export default function DoctorDashboard() {
         onOpenTwoFactor={() => setShow2FAModal(true)}
         onSignOut={signOut}
         backgroundImage={doctorBg}
-        backgroundImageClassName="brightness-125"
-        backgroundOverlayClassName="bg-slate-950/25"
       >
         {/* Global Action Notifications */}
         {actionSuccess && (
