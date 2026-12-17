@@ -270,55 +270,16 @@ export default function Home() {
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden bg-slate-950 text-slate-100 selection:bg-cyan-500 selection:text-white">
       <div
-        className="pointer-events-none fixed inset-0 z-0 bg-cover bg-center bg-no-repeat brightness-[0.22] saturate-[0.4]"
+        className="pointer-events-none fixed inset-0 z-0 bg-cover bg-center bg-no-repeat brightness-[0.38] saturate-[0.55]"
         style={{ backgroundImage: `url(${bgImage})` }}
         aria-hidden="true"
       />
       <div
-        className="pointer-events-none fixed inset-0 z-0 bg-gradient-to-b from-slate-950/95 via-slate-950/92 to-slate-950/97"
+        className="pointer-events-none fixed inset-0 z-0 bg-gradient-to-b from-slate-950/90 via-slate-950/85 to-slate-950/93"
         aria-hidden="true"
       />
 
       <div className="relative z-10 flex flex-1 flex-col">
-        {/* Top brand bar */}
-        <header className="border-b border-slate-600/70 bg-slate-950/90 backdrop-blur-xl">
-          <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-            <div className="flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500 text-white shadow-lg shadow-cyan-500/40">
-                <ShieldCheck className="h-5 w-5" />
-              </span>
-              <div className="leading-tight">
-                <p className="text-base font-extrabold tracking-tight text-white sm:text-lg">TeleMedSecure</p>
-                <p className="text-[11px] font-medium text-cyan-200">Zero-trust clinical telemedicine</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="hidden items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 sm:inline-flex">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                Signaling live
-              </span>
-              {user ? (
-                <button
-                  type="button"
-                  onClick={() => navigate(`/${user.role.toLowerCase()}`)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-cyan-500/30 transition hover:bg-cyan-400"
-                >
-                  Open dashboard
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-              ) : (
-                <Link
-                  to="/login"
-                  className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-cyan-500/30 transition hover:bg-cyan-400"
-                >
-                  <KeyRound className="h-3.5 w-3.5" />
-                  Sign in
-                </Link>
-              )}
-            </div>
-          </div>
-        </header>
-
         {/* Hero — brand-first, one composition */}
         <section className="relative mx-auto flex w-full max-w-7xl flex-1 flex-col justify-center px-4 pb-16 pt-16 sm:px-6 sm:pb-20 sm:pt-20 lg:px-8">
           <div className="max-w-3xl space-y-6">
@@ -467,7 +428,7 @@ export default function Home() {
         </section>
 
         {/* Architecture */}
-        <section id="architecture" className="mx-auto w-full max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+        <section id="architecture" className="mx-auto w-full max-w-7xl scroll-mt-24 px-4 py-12 sm:px-6 lg:px-8">
           <div className="mb-8 max-w-2xl">
             <p className="mb-2 inline-flex items-center gap-2 rounded-full border border-cyan-400/40 bg-cyan-500/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-cyan-100">
               <Cpu className="h-3.5 w-3.5" />
@@ -550,7 +511,7 @@ export default function Home() {
         </section>
 
         {/* Role matrix */}
-        <section className="mx-auto w-full max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+        <section id="stations" className="mx-auto w-full max-w-7xl scroll-mt-24 px-4 py-12 sm:px-6 lg:px-8">
           <div className="mb-8 max-w-2xl">
             <p className="mb-2 inline-flex items-center gap-2 rounded-full border border-sky-400/40 bg-sky-500/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-sky-100">
               <Lock className="h-3.5 w-3.5" />
@@ -637,7 +598,7 @@ export default function Home() {
         </section>
 
         {/* Verifier */}
-        <section className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <section id="verify" className="mx-auto w-full max-w-7xl scroll-mt-24 px-4 py-8 sm:px-6 lg:px-8">
           <div className="surface-on-photo rounded-2xl p-6 sm:p-8">
             <p className="mb-2 inline-flex items-center gap-2 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-100">
               <CheckCircle2 className="h-3.5 w-3.5" />
@@ -717,7 +678,7 @@ export default function Home() {
         </section>
 
         {/* FAQ */}
-        <section className="mx-auto w-full max-w-4xl px-4 py-12 sm:px-6 lg:px-8">
+        <section id="faq" className="mx-auto w-full max-w-4xl scroll-mt-24 px-4 py-12 sm:px-6 lg:px-8">
           <h2 className="mb-2 text-center text-2xl font-extrabold text-white">Frequently asked questions</h2>
           <p className="mb-8 text-center text-sm text-slate-300">Security, verification, and clinical provisioning.</p>
           <div className="space-y-3">
