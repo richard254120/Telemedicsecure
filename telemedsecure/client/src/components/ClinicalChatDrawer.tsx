@@ -544,6 +544,7 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
         {messages.map((msg, idx) => {
           const isMe = msg.senderId === user?.id;
           const isSys = msg.senderRole === 'SYSTEM';
+          const isTriageHandoff = msg.text?.startsWith('[NURSE SYMPTOM ANALYSIS & REFERRAL]');
 
           if (isSys) {
             return (
@@ -553,6 +554,21 @@ export const ClinicalChatDrawer: React.FC<ClinicalChatDrawerProps> = ({
                   <span>{msg.senderName}</span>
                 </div>
                 <p className="leading-relaxed text-slate-300">{msg.text}</p>
+              </div>
+            );
+          }
+
+          if (isTriageHandoff) {
+            return (
+              <div key={msg.id || idx} className="p-3.5 rounded-2xl bg-emerald-950/30 border border-emerald-500/40 text-xs text-slate-100 space-y-1.5 shadow-md">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-bold text-emerald-300 flex items-center space-x-1.5">
+                    <HeartPulse className="w-3.5 h-3.5" />
+                    <span>{msg.senderName}</span>
+                  </span>
+                  <span className="text-slate-400 font-mono">{msg.timestamp}</span>
+                </div>
+                <p className="whitespace-pre-wrap leading-relaxed text-[11px] text-slate-200">{msg.text}</p>
               </div>
             );
           }

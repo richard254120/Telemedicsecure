@@ -61,9 +61,10 @@ import NotificationBell from '../../dashboard-shell/NotificationBell';
 /** The consultation fields this dashboard actually renders. */
 type PatientAppointment = {
   id: string;
+  doctorId?: string;
   status: string;
   scheduledAt: string;
-  doctor?: { firstName: string; lastName: string } | null;
+  doctor?: { id?: string; firstName: string; lastName: string } | null;
   declineReason?: string;
   cancelReason?: string;
 };
@@ -79,6 +80,7 @@ export default function PatientDashboard() {
 
   // State
   const [appointments, setAppointments] = useState<any[]>([]);
+  const [myTriageAssessments, setMyTriageAssessments] = useState<any[]>([]);
   const [myVitals, setMyVitals] = useState<any[]>([]);
   const [records, setRecords] = useState<any[]>([]);
   const [prescriptions, setPrescriptions] = useState<any[]>([]);
@@ -171,6 +173,18 @@ export default function PatientDashboard() {
   const [bookCounty, setBookCounty] = useState('Nairobi');
   const [bookArea, setBookArea] = useState('');
 
+  // Quick slot booking with a nurse-referred doctor (optional after CHAT_FIRST handoff)
+  const [directBookTarget, setDirectBookTarget] = useState<{
+    doctorId: string;
+    doctorName: string;
+    triageId?: string;
+    reason?: string;
+    symptoms?: string;
+  } | null>(null);
+  const [directBookDate, setDirectBookDate] = useState('');
+  const [directBookTime, setDirectBookTime] = useState('');
+  const [directBookBusy, setDirectBookBusy] = useState(false);
+
   const CONSULTATION_FEES_KSH: Record<string, number> = {
     'General Telehealth Consultation': 1500,
     'Cardiology Follow-Up': 2500,
@@ -231,6 +245,10 @@ export default function PatientDashboard() {
     socket.on('clinical-notification', handleIncomingChat);
     socket.on('chat-message', handleIncomingChat);
     socket.on('notification', () => {
+      fetchPatientData();
+      fetchCareAccess();
+    });
+    socket.on('triage-updated', () => {
       fetchPatientData();
       fetchCareAccess();
     });
@@ -573,13 +591,14 @@ export default function PatientDashboard() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [appRes, recRes, rxRes, conRes, invRes, vitalsRes] = await Promise.all([
+      const [appRes, recRes, rxRes, conRes, invRes, vitalsRes, triageRes] = await Promise.all([
         apiGet<any[]>(getAuthHeaders, '/consultations', 'Failed to load appointments'),
         apiGet<any[]>(getAuthHeaders, '/medical-records', 'Failed to load records'),
         apiGet<any[]>(getAuthHeaders, '/prescriptions', 'Failed to load prescriptions'),
         apiGet<any[]>(getAuthHeaders, '/gdpr/consent', 'Failed to load consent settings'),
         apiGet<any[]>(getAuthHeaders, '/billing/invoices', 'Failed to load invoices'),
-        apiGet<any[]>(getAuthHeaders, '/vital-signs/my-vitals', 'Failed to load vital signs').catch(() => [])
+        apiGet<any[]>(getAuthHeaders, '/vital-signs/my-vitals', 'Failed to load vital signs').catch(() => []),
+        apiGet<any[]>(getAuthHeaders, '/stations/triage/my', 'Failed to load symptom triage').catch(() => [])
       ]);
 
       setAppointments(Array.isArray(appRes) ? appRes : []);
@@ -588,6 +607,7 @@ export default function PatientDashboard() {
       setConsents(Array.isArray(conRes) ? conRes : []);
       setPatientInvoices(Array.isArray(invRes) ? invRes : []);
       setMyVitals(Array.isArray(vitalsRes) ? vitalsRes : []);
+      setMyTriageAssessments(Array.isArray(triageRes) ? triageRes : []);
     } catch (e) {
       console.error('Error loading patient dashboard data', e);
       setLoadError(errorMessage(e, 'Unable to load your health record'));
@@ -679,6 +699,10 @@ export default function PatientDashboard() {
           notes: bookNotes,
           preferredAt,
           preferredNurseId: selectedTriageNurseId || undefined,
+          bloodPressure: bookBp.trim() || undefined,
+          heartRate: bookHeartRate.trim() ? Number(bookHeartRate) : undefined,
+          temperature: bookTemp.trim() ? Number(bookTemp) : undefined,
+          oxygenSat: bookSpo2.trim() ? Number(bookSpo2) : undefined,
         })
       });
 
@@ -711,6 +735,52 @@ export default function PatientDashboard() {
     } finally {
       setBookingSubmitting(false);
     }
+  };
+
+  const handleDirectDoctorBook = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!directBookTarget) return;
+    if (!directBookDate || !directBookTime) {
+      setActionMessage('Please choose a date and time for your consultation.');
+      return;
+    }
+    const when = new Date(`${directBookDate}T${directBookTime}:00`);
+    if (Number.isNaN(when.getTime()) || when.getTime() < Date.now() - 60_000) {
+      setActionMessage('Please select a valid future date and time.');
+      return;
+    }
+    setDirectBookBusy(true);
+    try {
+      await apiPost(
+        getAuthHeaders,
+        '/consultations/book',
+        {
+          doctorId: directBookTarget.doctorId,
+          scheduledAt: when.toISOString(),
+          reason: directBookTarget.reason || 'Nurse-Referred Consultation',
+          symptoms: directBookTarget.symptoms || '',
+          triageId: directBookTarget.triageId,
+        },
+        'Failed to book consultation slot'
+      );
+      setActionMessage(`Consultation booked with ${directBookTarget.doctorName} for ${when.toLocaleString()}.`);
+      setDirectBookTarget(null);
+      setDirectBookDate('');
+      setDirectBookTime('');
+      fetchPatientData();
+    } catch (err) {
+      setActionMessage(errorMessage(err, 'Failed to book consultation slot'));
+    } finally {
+      setDirectBookBusy(false);
+    }
+  };
+
+  const openDirectChatWith = (clinicianId: string) => {
+    if (!clinicianId) return;
+    setSelectedChatDoctorId(clinicianId);
+    setUnreadChatCount(0);
+    setIncomingChatToast(null);
+    setShowChatDrawer(true);
   };
 
   const handleToggleConsent = async (purpose: string, currentlyGranted: boolean) => {
@@ -879,6 +949,15 @@ export default function PatientDashboard() {
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          {(app.doctor?.id || app.doctorId) && !['CANCELLED', 'DECLINED'].includes(app.status) && (
+            <button
+              onClick={() => openDirectChatWith(app.doctor?.id || app.doctorId!)}
+              className="px-3.5 py-2 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-200 font-semibold text-xs transition flex items-center space-x-1.5"
+            >
+              <MessageSquare className="w-4 h-4" />
+              <span>Message</span>
+            </button>
+          )}
           {joinable && (
             <button
               onClick={() => navigate(`/waiting-room/${app.id}`)}
@@ -1184,10 +1263,136 @@ export default function PatientDashboard() {
               </Panel>
             </div>
 
+            {/* Nurse Symptom Analyses & Doctor Handoff */}
+            {myTriageAssessments.length > 0 && (
+              <Panel
+                title="Symptom Submissions & Nurse Analyses"
+                icon={Stethoscope}
+                description="Your symptoms are reviewed by a nurse and shared directly with both you and the doctor you will see."
+                actions={
+                  <Button variant="secondary" icon={PlusCircle} onClick={() => setShowBookModal(true)}>
+                    Send New Symptoms
+                  </Button>
+                }
+              >
+                <div className="grid gap-3">
+                  {myTriageAssessments.slice(0, 3).map((t) => {
+                    const meta = t.parsedMeta || {};
+                    const analysis = meta.analysis;
+                    const referral = meta.referral;
+                    const doctorId = t.consultation?.doctor?.id || referral?.doctorId;
+                    const doctorName = t.consultation?.doctor
+                      ? `Dr. ${t.consultation.doctor.firstName} ${t.consultation.doctor.lastName}`
+                      : referral?.doctorName || null;
+                    const isAnalyzed = Boolean(analysis?.nurseAnalysis || t.status !== 'WAITING');
+                    const joinable = t.consultation && ['CONFIRMED', 'SCHEDULED', 'IN_PROGRESS'].includes(t.consultation.status);
+
+                    return (
+                      <div
+                        key={t.id}
+                        className={`rounded-2xl border p-4 space-y-3 ${
+                          isAnalyzed
+                            ? 'border-emerald-500/30 bg-slate-900/70'
+                            : 'border-amber-500/30 bg-slate-900/70'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge tone={isAnalyzed ? 'success' : 'warning'}>
+                              {isAnalyzed ? 'Analyzed by Nurse • Sent to Doctor' : 'Awaiting Nurse Analysis'}
+                            </Badge>
+                            <span className="font-mono text-[11px] text-slate-400">{t.triageNumber}</span>
+                            {isAnalyzed && (
+                              <span className="px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-mono text-cyan-300">
+                                ESI-{t.esiScore}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-slate-400 font-mono">
+                            {new Date(t.createdAt).toLocaleString()}
+                          </span>
+                        </div>
+
+                        <div className="text-xs text-slate-300 space-y-1">
+                          <p><span className="text-slate-400 font-semibold">Chief Complaint:</span> <span className="text-white font-semibold">{t.chiefComplaint}</span></p>
+                          {meta.symptoms && <p><span className="text-slate-400 font-semibold">Your Symptoms:</span> {meta.symptoms}</p>}
+                        </div>
+
+                        {analysis?.nurseAnalysis && (
+                          <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3 space-y-1.5 text-xs">
+                            <p className="font-semibold text-emerald-300">
+                              Nurse Analysis ({analysis.analyzedByName || (t.officer ? `${t.officer.firstName} ${t.officer.lastName}` : 'Triage Nurse')}):
+                            </p>
+                            <p className="text-slate-100 leading-relaxed">{analysis.nurseAnalysis}</p>
+                            {analysis.patientGuidance && (
+                              <p className="text-cyan-200 pt-1 border-t border-emerald-500/20">
+                                <span className="font-semibold text-cyan-300">Guidance for You: </span>
+                                {analysis.patientGuidance}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {doctorName && (
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 border-t border-slate-800">
+                            <div className="text-xs">
+                              <span className="text-slate-400">Assigned Doctor: </span>
+                              <span className="font-bold text-white">{doctorName}</span>
+                              {referral?.doctorSpecialty && <span className="text-slate-400"> · {referral.doctorSpecialty}</span>}
+                              {t.consultation?.scheduledAt && (
+                                <span className="block text-[11px] text-cyan-300 mt-0.5">
+                                  Consultation: {new Date(t.consultation.scheduledAt).toLocaleString()} ({t.consultation.status})
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {doctorId && (
+                                <Button variant="primary" icon={MessageSquare} onClick={() => openDirectChatWith(doctorId)}>
+                                  Message {doctorName}
+                                </Button>
+                              )}
+                              {t.officer?.id && (
+                                <Button variant="ghost" icon={MessageSquare} onClick={() => openDirectChatWith(t.officer.id)}>
+                                  Message Nurse
+                                </Button>
+                              )}
+                              {joinable ? (
+                                <Button variant="secondary" icon={Video} onClick={() => navigate(`/waiting-room/${t.consultation.id}`)}>
+                                  Join Video Call
+                                </Button>
+                              ) : !t.consultation && doctorId ? (
+                                <Button
+                                  variant="secondary"
+                                  icon={Calendar}
+                                  onClick={() => {
+                                    setDirectBookTarget({
+                                      doctorId,
+                                      doctorName,
+                                      triageId: t.id,
+                                      reason: t.chiefComplaint,
+                                      symptoms: meta.symptoms || '',
+                                    });
+                                    setDirectBookDate(getLocalTodayStr());
+                                    setDirectBookTime('');
+                                  }}
+                                >
+                                  Pick Consultation Time
+                                </Button>
+                              ) : null}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </Panel>
+            )}
+
             {/* Quick actions */}
             <Panel title="Quick actions" icon={Activity} description="The tasks patients use most.">
               <div className="flex flex-wrap items-center gap-2">
-                <Button variant="secondary" icon={PlusCircle} onClick={() => setShowBookModal(true)}>Book consultation</Button>
+                <Button variant="secondary" icon={PlusCircle} onClick={() => setShowBookModal(true)}>Send symptoms to nurse</Button>
                 <Button variant="ghost" icon={MessageSquare} onClick={() => setShowChatDrawer(true)}>Care chat</Button>
                 <Button variant="ghost" icon={ClipboardCheck} onClick={() => setShowHealthSummaryModal(true)}>Clinical summary</Button>
                 <Button variant="ghost" icon={KeyRound} onClick={() => setActiveTab('access')}>Share access</Button>
@@ -1217,6 +1422,79 @@ export default function PatientDashboard() {
                 <span>Contact nurse (triage request)</span>
               </button>
             </div>
+
+            {myTriageAssessments.length > 0 && (
+              <Panel
+                title="Nurse Symptom Analyses & Doctor Referrals"
+                icon={Stethoscope}
+                description="Review your nurse's symptom analysis and connect directly with your assigned doctor via encrypted Care Chat or video visit."
+              >
+                <div className="grid gap-3">
+                  {myTriageAssessments.map((t) => {
+                    const meta = t.parsedMeta || {};
+                    const analysis = meta.analysis;
+                    const referral = meta.referral;
+                    const doctorId = t.consultation?.doctor?.id || referral?.doctorId;
+                    const doctorName = t.consultation?.doctor
+                      ? `Dr. ${t.consultation.doctor.firstName} ${t.consultation.doctor.lastName}`
+                      : referral?.doctorName || null;
+                    const isAnalyzed = Boolean(analysis?.nurseAnalysis || t.status !== 'WAITING');
+
+                    return (
+                      <div key={`apt-trg-${t.id}`} className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Badge tone={isAnalyzed ? 'success' : 'warning'}>
+                              {isAnalyzed ? 'Analyzed & Sent to Doctor' : 'Pending Nurse Review'}
+                            </Badge>
+                            <span className="font-mono text-[11px] text-slate-400">{t.triageNumber}</span>
+                          </div>
+                          <span className="text-[11px] text-slate-400">{new Date(t.createdAt).toLocaleString()}</span>
+                        </div>
+                        <p className="text-xs text-white font-semibold">{t.chiefComplaint}{meta.symptoms ? ` — ${meta.symptoms}` : ''}</p>
+                        {analysis?.nurseAnalysis && (
+                          <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/20 p-3 text-xs space-y-1">
+                            <p className="text-emerald-300 font-semibold">Nurse Analysis: <span className="font-normal text-slate-100">{analysis.nurseAnalysis}</span></p>
+                            {analysis.patientGuidance && (
+                              <p className="text-cyan-300 font-semibold">Guidance for You: <span className="font-normal text-slate-200">{analysis.patientGuidance}</span></p>
+                            )}
+                          </div>
+                        )}
+                        {doctorName && doctorId && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <span className="text-xs text-slate-300">Seeing: <strong className="text-white">{doctorName}</strong></span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button variant="primary" icon={MessageSquare} onClick={() => openDirectChatWith(doctorId)}>
+                                Chat with {doctorName}
+                              </Button>
+                              {!t.consultation && (
+                                <Button
+                                  variant="secondary"
+                                  icon={Calendar}
+                                  onClick={() => {
+                                    setDirectBookTarget({
+                                      doctorId,
+                                      doctorName,
+                                      triageId: t.id,
+                                      reason: t.chiefComplaint,
+                                      symptoms: meta.symptoms || '',
+                                    });
+                                    setDirectBookDate(getLocalTodayStr());
+                                    setDirectBookTime('');
+                                  }}
+                                >
+                                  Schedule Slot
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </Panel>
+            )}
 
             {appointments.length === 0 ? (
               <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center space-y-3">
@@ -2770,7 +3048,7 @@ export default function PatientDashboard() {
             </div>
 
             <div className="p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/20 text-[11px] text-cyan-200/90">
-              <span className="font-semibold text-cyan-300">How it works:</span> Describe your symptoms. A nurse will review them, take/confirm vitals if needed, and refer you to the right doctor. You do not pick a doctor directly.
+              <span className="font-semibold text-cyan-300">How it works:</span> Describe your symptoms (and optional vitals). A nurse analyzes them, sends the report back to <strong>both you and the doctor you will see</strong>, and opens a direct Care Chat + consultation so you and the doctor can communicate right away.
             </div>
 
             <form onSubmit={handleBookConsultation} className="space-y-4">
@@ -2853,6 +3131,44 @@ export default function PatientDashboard() {
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
+                  Self-Measured Vitals (optional)
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <input
+                    type="text"
+                    value={bookBp}
+                    onChange={e => setBookBp(e.target.value)}
+                    placeholder="BP (e.g. 120/80)"
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs font-mono placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                  <input
+                    type="number"
+                    value={bookHeartRate}
+                    onChange={e => setBookHeartRate(e.target.value)}
+                    placeholder="HR (bpm)"
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs font-mono placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={bookTemp}
+                    onChange={e => setBookTemp(e.target.value)}
+                    placeholder="Temp (°C)"
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs font-mono placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={bookSpo2}
+                    onChange={e => setBookSpo2(e.target.value)}
+                    placeholder="SpO2 (%)"
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs font-mono placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
                   Extra Notes for Nurse (Encrypted)
                 </label>
                 <textarea
@@ -2880,6 +3196,53 @@ export default function PatientDashboard() {
                   <HeartPulse className="w-3.5 h-3.5" />
                   <span>{bookingSubmitting ? 'Sending to Nurse...' : 'Send to Nurse for Triage'}</span>
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Slot Booking Modal with Nurse-Referred Doctor */}
+      {directBookTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+          <div className="w-full max-w-md rounded-3xl bg-slate-900 border border-slate-700/80 shadow-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-white">Schedule Consultation Time</h3>
+                <p className="text-xs text-slate-400">With {directBookTarget.doctorName} (Nurse-referred)</p>
+              </div>
+              <button type="button" onClick={() => setDirectBookTarget(null)} className="text-slate-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleDirectDoctorBook} className="space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Date" required>
+                  <input
+                    type="date"
+                    required
+                    min={getLocalTodayStr()}
+                    value={directBookDate}
+                    onChange={e => setDirectBookDate(e.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                </Field>
+                <Field label="Time" required>
+                  <input
+                    type="time"
+                    required
+                    min={getMinTimeForSelectedDate(directBookDate)}
+                    value={directBookTime}
+                    onChange={e => setDirectBookTime(e.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                </Field>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button variant="ghost" onClick={() => setDirectBookTarget(null)}>Cancel</Button>
+                <Button type="submit" variant="primary" icon={Calendar} busy={directBookBusy}>
+                  Confirm Slot
+                </Button>
               </div>
             </form>
           </div>
@@ -2986,7 +3349,80 @@ export default function PatientDashboard() {
                 <span>Clinical Appointments History ({appointments.length})</span>
               </h4>
               <div className="space-y-2 max-h-36 overflow-y-auto">
-                {appointments.length === 0 ? (
+                {myTriageAssessments.length > 0 && (
+              <Panel
+                title="Nurse Symptom Analyses & Doctor Referrals"
+                icon={Stethoscope}
+                description="Review your nurse's symptom analysis and connect directly with your assigned doctor via encrypted Care Chat or video visit."
+              >
+                <div className="grid gap-3">
+                  {myTriageAssessments.map((t) => {
+                    const meta = t.parsedMeta || {};
+                    const analysis = meta.analysis;
+                    const referral = meta.referral;
+                    const doctorId = t.consultation?.doctor?.id || referral?.doctorId;
+                    const doctorName = t.consultation?.doctor
+                      ? `Dr. ${t.consultation.doctor.firstName} ${t.consultation.doctor.lastName}`
+                      : referral?.doctorName || null;
+                    const isAnalyzed = Boolean(analysis?.nurseAnalysis || t.status !== 'WAITING');
+
+                    return (
+                      <div key={`apt-trg-${t.id}`} className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Badge tone={isAnalyzed ? 'success' : 'warning'}>
+                              {isAnalyzed ? 'Analyzed & Sent to Doctor' : 'Pending Nurse Review'}
+                            </Badge>
+                            <span className="font-mono text-[11px] text-slate-400">{t.triageNumber}</span>
+                          </div>
+                          <span className="text-[11px] text-slate-400">{new Date(t.createdAt).toLocaleString()}</span>
+                        </div>
+                        <p className="text-xs text-white font-semibold">{t.chiefComplaint}{meta.symptoms ? ` — ${meta.symptoms}` : ''}</p>
+                        {analysis?.nurseAnalysis && (
+                          <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/20 p-3 text-xs space-y-1">
+                            <p className="text-emerald-300 font-semibold">Nurse Analysis: <span className="font-normal text-slate-100">{analysis.nurseAnalysis}</span></p>
+                            {analysis.patientGuidance && (
+                              <p className="text-cyan-300 font-semibold">Guidance for You: <span className="font-normal text-slate-200">{analysis.patientGuidance}</span></p>
+                            )}
+                          </div>
+                        )}
+                        {doctorName && doctorId && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <span className="text-xs text-slate-300">Seeing: <strong className="text-white">{doctorName}</strong></span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button variant="primary" icon={MessageSquare} onClick={() => openDirectChatWith(doctorId)}>
+                                Chat with {doctorName}
+                              </Button>
+                              {!t.consultation && (
+                                <Button
+                                  variant="secondary"
+                                  icon={Calendar}
+                                  onClick={() => {
+                                    setDirectBookTarget({
+                                      doctorId,
+                                      doctorName,
+                                      triageId: t.id,
+                                      reason: t.chiefComplaint,
+                                      symptoms: meta.symptoms || '',
+                                    });
+                                    setDirectBookDate(getLocalTodayStr());
+                                    setDirectBookTime('');
+                                  }}
+                                >
+                                  Schedule Slot
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </Panel>
+            )}
+
+            {appointments.length === 0 ? (
                   <p className="text-xs text-slate-500 italic">No historical consultations recorded.</p>
                 ) : (
                   appointments.map(a => (

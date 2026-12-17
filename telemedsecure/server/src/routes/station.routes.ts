@@ -1,8 +1,10 @@
 import { Router, Request, Response } from 'express';
-import { PrismaClient, Role, LabOrderStatus, RadiologyStatus, TriageStatus, CarePlanStatus, PrescriptionStatus, NotificationType, ConsultationStatus } from '@prisma/client';
+import { PrismaClient, Role, LabOrderStatus, RadiologyStatus, TriageStatus, CarePlanStatus, PrescriptionStatus, NotificationType, ConsultationStatus, CareTeamRole, CareTeamStatus } from '@prisma/client';
 import { notify } from '../services/notification.service';
 import { requireAuth, requireRole } from '../middlewares/auth';
 import { createChainedAuditEvent } from '../services/audit.service';
+import { chatService } from '../services/chat.service';
+import { getIO, broadcastAdminOps } from '../socket';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -550,98 +552,346 @@ router.post('/triage/assess', requireRole([Role.TRIAGE_OFFICER, Role.NURSE, Role
   }
 });
 
+function parseTriageMeta(raw: string | null): Record<string, any> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : { notes: raw };
+  } catch {
+    return { notes: raw };
+  }
+}
+
+/**
+ * GET /api/v1/stations/triage/my
+ * Patient views their symptom submissions, nurse symptom analyses, and doctor handoffs.
+ */
+router.get('/triage/my', requireRole([Role.PATIENT]), async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user;
+    const rows = await prisma.triageAssessment.findMany({
+      where: { patientId: user.id },
+      include: {
+        officer: { select: { id: true, firstName: true, lastName: true, role: true, specialty: true, medicalLicenseNo: true } },
+        consultation: {
+          include: {
+            doctor: { select: { id: true, firstName: true, lastName: true, email: true, specialty: true } }
+          }
+        }
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 30,
+    });
+
+    const enriched = rows.map((t) => {
+      const meta = parseTriageMeta(t.acuityNotes);
+      return {
+        ...t,
+        parsedMeta: meta,
+      };
+    });
+    res.json(enriched);
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to load your symptom triage analyses', details: err.message });
+  }
+});
+
+/**
+ * GET /api/v1/stations/triage/doctor-referrals
+ * Doctor views nurse-analyzed symptom referrals assigned to them.
+ */
+router.get('/triage/doctor-referrals', requireRole([Role.DOCTOR, Role.ADMIN]), async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user;
+    const rows = await prisma.triageAssessment.findMany({
+      where: user.role === Role.ADMIN
+        ? { status: { in: [TriageStatus.TRIAGED, TriageStatus.FAST_TRACKED, TriageStatus.SEEN] } }
+        : {
+            OR: [
+              { consultation: { doctorId: user.id } },
+              { acuityNotes: { contains: user.id } },
+            ],
+          },
+      include: {
+        patient: { select: { id: true, firstName: true, lastName: true, email: true, phone: true } },
+        officer: { select: { id: true, firstName: true, lastName: true, role: true, specialty: true } },
+        consultation: {
+          include: {
+            doctor: { select: { id: true, firstName: true, lastName: true, specialty: true } }
+          }
+        }
+      },
+      orderBy: [{ esiScore: 'asc' }, { createdAt: 'desc' }],
+      take: 50,
+    });
+
+    const filtered = rows
+      .map((t) => ({ ...t, parsedMeta: parseTriageMeta(t.acuityNotes) }))
+      .filter((t) => {
+        if (user.role === Role.ADMIN) return true;
+        if (t.consultation?.doctorId === user.id) return true;
+        return t.parsedMeta?.referral?.doctorId === user.id;
+      });
+
+    res.json(filtered);
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to load referred symptom analyses', details: err.message });
+  }
+});
+
 /**
  * POST /api/v1/stations/triage/:id/refer
- * Nurse/triage officer confirms vitals and refers the patient to a doctor.
+ * Nurse/triage officer analyzes patient symptoms and sends the clinical analysis
+ * back to BOTH the patient and the assigned doctor, establishing direct communication.
  */
 router.post('/triage/:id/refer', requireRole([Role.TRIAGE_OFFICER, Role.NURSE, Role.ADMIN]), async (req: Request, res: Response) => {
   try {
     const user = (req as any).user;
     const triageId = String(req.params.id);
-    const { doctorId, scheduledAt, notes, esiScore, chiefComplaint, heartRate, bloodPressure, respiratoryRate, temperature, oxygenSat } = req.body || {};
+    const {
+      doctorId,
+      scheduledAt,
+      notes,
+      nurseAnalysis,
+      patientGuidance,
+      urgency,
+      handoffMode: rawHandoffMode,
+      esiScore,
+      chiefComplaint,
+      heartRate,
+      bloodPressure,
+      respiratoryRate,
+      temperature,
+      oxygenSat
+    } = req.body || {};
 
-    if (!doctorId || !scheduledAt) {
-      return res.status(400).json({ error: 'doctorId and scheduledAt are required to refer a patient to a doctor.' });
+    if (!doctorId) {
+      return res.status(400).json({ error: 'Please select the doctor who the patient will be seeing.' });
     }
-    const scheduledDate = new Date(scheduledAt);
-    if (Number.isNaN(scheduledDate.getTime())) {
-      return res.status(400).json({ error: 'Invalid appointment date/time.' });
-    }
-    if (scheduledDate.getTime() < Date.now() - 60_000) {
-      return res.status(400).json({ error: 'Cannot schedule referral in the past. Please select a valid future date/time.' });
+
+    const handoffMode: 'SCHEDULE_CONFIRMED' | 'CHAT_FIRST' =
+      rawHandoffMode === 'CHAT_FIRST' || (!scheduledAt && rawHandoffMode !== 'SCHEDULE_CONFIRMED')
+        ? 'CHAT_FIRST'
+        : 'SCHEDULE_CONFIRMED';
+
+    let scheduledDate: Date | null = null;
+    if (handoffMode === 'SCHEDULE_CONFIRMED') {
+      if (!scheduledAt) {
+        return res.status(400).json({ error: 'Appointment date/time is required when scheduling a confirmed consultation, or switch to Direct Chat First.' });
+      }
+      scheduledDate = new Date(scheduledAt);
+      if (Number.isNaN(scheduledDate.getTime())) {
+        return res.status(400).json({ error: 'Invalid appointment date/time.' });
+      }
+      if (scheduledDate.getTime() < Date.now() - 60_000) {
+        return res.status(400).json({ error: 'Cannot schedule referral in the past. Please select a valid future date/time.' });
+      }
     }
 
     const triage = await prisma.triageAssessment.findUnique({
       where: { id: triageId },
-      include: { patient: { select: { id: true, firstName: true, lastName: true } } }
+      include: { patient: { select: { id: true, firstName: true, lastName: true, email: true } } }
     });
     if (!triage) return res.status(404).json({ error: 'Triage request not found.' });
     if (triage.consultationId) {
-      return res.status(409).json({ error: 'This triage request has already been referred to a doctor.' });
+      return res.status(409).json({ error: 'This triage request has already been referred with a consultation.' });
     }
 
-    const doctor = await prisma.user.findFirst({ where: { id: doctorId, role: Role.DOCTOR, isActive: true }, select: { id: true, firstName: true, lastName: true } });
+    const doctor = await prisma.user.findFirst({
+      where: { id: doctorId, role: Role.DOCTOR, isActive: true },
+      select: { id: true, firstName: true, lastName: true, specialty: true }
+    });
     if (!doctor) return res.status(400).json({ error: 'Selected doctor was not found or is inactive.' });
 
-    let parsedNotes: any = {};
-    try { parsedNotes = triage.acuityNotes ? JSON.parse(triage.acuityNotes) : {}; } catch { parsedNotes = { notes: triage.acuityNotes }; }
+    const finalEsi = esiScore !== undefined && esiScore !== '' ? Number(esiScore) : triage.esiScore;
+    const finalComplaint = chiefComplaint ? String(chiefComplaint).trim() : triage.chiefComplaint;
+    const finalHr = heartRate !== undefined && heartRate !== '' ? Number(heartRate) : triage.heartRate;
+    const finalBp = bloodPressure ? String(bloodPressure).trim() : triage.bloodPressure;
+    const finalRr = respiratoryRate !== undefined && respiratoryRate !== '' ? Number(respiratoryRate) : triage.respiratoryRate;
+    const finalTemp = temperature !== undefined && temperature !== '' ? Number(temperature) : triage.temperature;
+    const finalSpo2 = oxygenSat !== undefined && oxygenSat !== '' ? Number(oxygenSat) : triage.oxygenSat;
+
+    const analysisText = String(nurseAnalysis || notes || '').trim() || `Nurse clinical review completed for ${finalComplaint} (ESI-${finalEsi}).`;
+    const guidanceText = String(patientGuidance || '').trim() || 'Your symptoms have been reviewed by our nursing team. Please message your assigned doctor in Care Chat or join your scheduled video consultation.';
+    const doctorNoteText = String(notes || '').trim();
+    const resolvedUrgency = urgency || (finalEsi <= 2 ? 'IMMEDIATE' : finalEsi === 3 ? 'URGENT' : 'ROUTINE');
+
+    const parsedNotes = parseTriageMeta(triage.acuityNotes);
+    parsedNotes.analysis = {
+      nurseAnalysis: analysisText,
+      patientGuidance: guidanceText,
+      doctorNotes: doctorNoteText || null,
+      urgency: resolvedUrgency,
+      esiScore: finalEsi,
+      analyzedBy: user.id,
+      analyzedByName: `${user.firstName} ${user.lastName}`,
+      analyzedAt: new Date().toISOString(),
+    };
     parsedNotes.referral = {
       referredBy: user.id,
       referredByName: `${user.firstName} ${user.lastName}`,
       doctorId,
-      scheduledAt: scheduledDate.toISOString(),
-      notes: notes || null,
+      doctorName: `Dr. ${doctor.firstName} ${doctor.lastName}`,
+      doctorSpecialty: doctor.specialty || 'General Practice',
+      handoffMode,
+      scheduledAt: scheduledDate ? scheduledDate.toISOString() : null,
+      notes: doctorNoteText || analysisText,
       referredAt: new Date().toISOString(),
     };
 
-    const consultation = await prisma.consultation.create({
-      data: {
-        patientId: triage.patientId,
-        doctorId,
-        status: ConsultationStatus.PENDING,
-        scheduledAt: scheduledDate,
-      }
-    });
+    let consultation: any = null;
+    if (handoffMode === 'SCHEDULE_CONFIRMED' && scheduledDate) {
+      consultation = await prisma.consultation.create({
+        data: {
+          patientId: triage.patientId,
+          doctorId,
+          // Nurse already triaged & confirmed the clinical need and slot.
+          status: ConsultationStatus.CONFIRMED,
+          confirmedAt: new Date(),
+          scheduledAt: scheduledDate,
+        },
+        include: {
+          doctor: { select: { id: true, firstName: true, lastName: true, specialty: true } }
+        }
+      });
 
-    // Auto-create pre-consultation invoice (payment required before consultation)
-    try {
-      const existingInv = await prisma.invoice.findFirst({ where: { consultationId: consultation.id } });
-      if (!existingInv) {
-        const invoiceNumber = `INV-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
-        await prisma.invoice.create({
+      // Auto-create pre-consultation invoice
+      try {
+        const existingInv = await prisma.invoice.findFirst({ where: { consultationId: consultation.id } });
+        if (!existingInv) {
+          const invoiceNumber = `INV-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+          await prisma.invoice.create({
+            data: {
+              invoiceNumber,
+              patientId: triage.patientId,
+              consultationId: consultation.id,
+              totalAmount: 1500,
+              insuranceCovered: 0,
+              patientDue: 1500,
+              status: 'PENDING' as any,
+              dueDate: scheduledDate,
+              notes: 'Pre-consultation telemedicine fee (nurse-triaged referral)',
+              items: {
+                create: [{
+                  serviceType: 'CONSULTATION',
+                  cptCode: '99213',
+                  description: 'Telemedicine consultation (nurse-triaged referral)',
+                  quantity: 1,
+                  unitPrice: 1500,
+                  totalPrice: 1500,
+                }]
+              }
+            }
+          });
+        }
+      } catch (e) { console.error('Failed to auto-create consultation invoice:', e); }
+
+      if (finalEsi <= 2) {
+        await prisma.clinicalFlag.create({
           data: {
-            invoiceNumber,
-            patientId: triage.patientId,
             consultationId: consultation.id,
-            totalAmount: 50,
-            insuranceCovered: 0,
-            patientDue: 50,
-            status: 'PENDING' as any,
-            dueDate: scheduledDate,
-            notes: 'Pre-consultation telemedicine fee (payment required before doctor consultation)',
-            items: { create: [{ serviceType: 'CONSULTATION', cptCode: '99213', description: 'Telemedicine consultation (prepaid before appointment)', quantity: 1, unitPrice: 50, totalPrice: 50 }] }
+            patientId: triage.patientId,
+            flagType: 'NURSE_TRIAGE_ESCALATION',
+            description: `Nurse Triage ESI-${finalEsi} (${resolvedUrgency}): ${analysisText}`,
+            severity: finalEsi === 1 ? 'CRITICAL' : 'HIGH'
           }
         });
       }
-    } catch (e) { console.error('Failed to auto-create consultation invoice:', e); }
+    }
 
     const updatedTriage = await prisma.triageAssessment.update({
       where: { id: triageId },
       data: {
-        consultationId: consultation.id,
+        consultationId: consultation?.id || null,
         officerId: user.id,
-        esiScore: esiScore !== undefined && esiScore !== '' ? Number(esiScore) : triage.esiScore,
-        chiefComplaint: chiefComplaint ? String(chiefComplaint) : triage.chiefComplaint,
-        heartRate: heartRate !== undefined && heartRate !== '' ? Number(heartRate) : triage.heartRate,
-        bloodPressure: bloodPressure ? String(bloodPressure) : triage.bloodPressure,
-        respiratoryRate: respiratoryRate !== undefined && respiratoryRate !== '' ? Number(respiratoryRate) : triage.respiratoryRate,
-        temperature: temperature !== undefined && temperature !== '' ? Number(temperature) : triage.temperature,
-        oxygenSat: oxygenSat !== undefined && oxygenSat !== '' ? Number(oxygenSat) : triage.oxygenSat,
+        esiScore: finalEsi,
+        chiefComplaint: finalComplaint,
+        heartRate: finalHr,
+        bloodPressure: finalBp,
+        respiratoryRate: finalRr,
+        temperature: finalTemp,
+        oxygenSat: finalSpo2,
         acuityNotes: JSON.stringify(parsedNotes),
-        status: TriageStatus.TRIAGED,
+        assignedQueue: `Referred → Dr. ${doctor.firstName} ${doctor.lastName}`,
+        status: finalEsi <= 2 ? TriageStatus.FAST_TRACKED : TriageStatus.TRIAGED,
       },
-      include: { patient: { select: { id: true, firstName: true, lastName: true, email: true } } }
+      include: {
+        patient: { select: { id: true, firstName: true, lastName: true, email: true } },
+        officer: { select: { id: true, firstName: true, lastName: true, role: true } },
+        consultation: {
+          include: { doctor: { select: { id: true, firstName: true, lastName: true, specialty: true } } }
+        }
+      }
     });
+
+    // Auto-enroll Doctor and Nurse on the patient's active Care Team so Care Chat & handoff stay connected
+    try {
+      await prisma.careTeamMembership.upsert({
+        where: { patientId_clinicianId: { patientId: triage.patientId, clinicianId: doctorId } },
+        create: {
+          patientId: triage.patientId,
+          clinicianId: doctorId,
+          role: CareTeamRole.DOCTOR,
+          status: CareTeamStatus.ACTIVE,
+          source: 'NURSE_TRIAGE_REFERRAL',
+        },
+        update: { status: CareTeamStatus.ACTIVE, role: CareTeamRole.DOCTOR },
+      });
+      if (user.role === Role.NURSE) {
+        await prisma.careTeamMembership.upsert({
+          where: { patientId_clinicianId: { patientId: triage.patientId, clinicianId: user.id } },
+          create: {
+            patientId: triage.patientId,
+            clinicianId: user.id,
+            role: CareTeamRole.NURSE,
+            status: CareTeamStatus.ACTIVE,
+            source: 'NURSE_TRIAGE_REFERRAL',
+          },
+          update: { status: CareTeamStatus.ACTIVE, role: CareTeamRole.NURSE },
+        });
+      }
+    } catch (e) {
+      console.warn('CareTeam auto-enrollment warning during triage referral:', e);
+    }
+
+    // Seed the direct 1-on-1 Doctor <-> Patient Care Chat with the Nurse's Symptom Analysis
+    // so both Doctor and Patient see the exact clinical summary and can communicate immediately.
+    const dmChannelId = `dm_${triage.patientId}__${doctorId}`;
+    const vitalsLine = [
+      finalBp ? `BP ${finalBp}` : null,
+      finalHr ? `HR ${finalHr} bpm` : null,
+      finalSpo2 ? `SpO2 ${finalSpo2}%` : null,
+      finalTemp ? `Temp ${finalTemp}°C` : null,
+    ].filter(Boolean).join(' • ');
+
+    const handoffLines = [
+      `[NURSE SYMPTOM ANALYSIS & REFERRAL] (${triage.triageNumber})`,
+      `Patient: ${triage.patient.firstName} ${triage.patient.lastName} | Attending: Dr. ${doctor.firstName} ${doctor.lastName}`,
+      `Acuity: ESI Level ${finalEsi} (${resolvedUrgency})`,
+      `Chief Complaint: ${finalComplaint}`,
+      parsedNotes.symptoms ? `Reported Symptoms: ${parsedNotes.symptoms}` : null,
+      vitalsLine ? `Vitals: ${vitalsLine}` : null,
+      `Nurse Analysis: ${analysisText}`,
+      `Guidance for Patient: ${guidanceText}`,
+      scheduledDate
+        ? `Confirmed Consultation: ${scheduledDate.toLocaleString()} (Ready for video call or chat follow-up)`
+        : `Connection Mode: Direct Care Chat opened — Doctor & Patient can message here now, start an instant video call, or pick a consultation time.`,
+    ].filter(Boolean).join('\n');
+
+    try {
+      await chatService.postMessage(
+        dmChannelId,
+        {
+          senderId: user.id,
+          senderName: `Nurse ${user.firstName} ${user.lastName} (Triage Handoff)`,
+          senderRole: 'NURSE',
+          text: handoffLines,
+        },
+        req.ip
+      );
+    } catch (e) {
+      console.warn('Failed to post triage handoff to DM chat:', e);
+    }
 
     await createChainedAuditEvent({
       action: 'TRIAGE_REFERRED_TO_DOCTOR',
@@ -649,27 +899,58 @@ router.post('/triage/:id/refer', requireRole([Role.TRIAGE_OFFICER, Role.NURSE, R
       userId: user.id,
       ipAddress: req.ip,
       userAgent: req.headers['user-agent'],
-      details: { triageId, consultationId: consultation.id, doctorId, patientId: triage.patientId }
+      details: {
+        triageId,
+        consultationId: consultation?.id || null,
+        doctorId,
+        patientId: triage.patientId,
+        handoffMode,
+        esiScore: finalEsi,
+      }
     });
+
+    const whenLabel = scheduledDate ? ` for ${scheduledDate.toLocaleString()}` : ' (Direct Care Chat open now)';
 
     await notify({
       userId: triage.patientId,
       type: NotificationType.BOOKING_ACCEPTED,
-      title: 'Nurse referred you to a doctor',
-      body: `${user.firstName} ${user.lastName} reviewed your vitals/symptoms and referred you to Dr. ${doctor.firstName} ${doctor.lastName} for ${scheduledDate.toLocaleString()}.`,
-      link: `/patient?tab=appointments&consultationId=${consultation.id}`,
-      consultationId: consultation.id,
+      title: 'Nurse analyzed your symptoms & referred you to a doctor',
+      body: `Nurse ${user.firstName} ${user.lastName} analyzed your symptoms (ESI-${finalEsi}) and sent the report to you and Dr. ${doctor.firstName} ${doctor.lastName}${whenLabel}.`,
+      link: `/patient?tab=overview`,
+      consultationId: consultation?.id || null,
     });
     await notify({
       userId: doctorId,
       type: NotificationType.BOOKING_CREATED,
-      title: 'New referred consultation',
-      body: `Nurse ${user.firstName} ${user.lastName} referred ${triage.patient.firstName} ${triage.patient.lastName} to you after triage (${triage.triageNumber}).`,
-      link: `/doctor?tab=consultations&consultationId=${consultation.id}`,
-      consultationId: consultation.id,
+      title: 'Nurse sent symptom analysis & patient referral',
+      body: `Nurse ${user.firstName} ${user.lastName} analyzed ${triage.patient.firstName} ${triage.patient.lastName}'s symptoms (ESI-${finalEsi}) and opened direct communication with you${whenLabel}.`,
+      link: `/doctor?tab=overview`,
+      consultationId: consultation?.id || null,
     });
 
-    res.status(201).json({ message: 'Patient referred to doctor successfully.', triage: updatedTriage, consultation });
+    const io = getIO();
+    if (io) {
+      const payload = {
+        triageId: updatedTriage.id,
+        patientId: triage.patientId,
+        doctorId,
+        consultationId: consultation?.id || null,
+        handoffMode,
+      };
+      io.to(`user-${triage.patientId}`).emit('triage-updated', payload);
+      io.to(`user-${doctorId}`).emit('triage-updated', payload);
+      io.to('role-NURSE').emit('triage-updated', payload);
+    }
+    if (consultation) {
+      broadcastAdminOps('booking.created', { consultationId: consultation.id });
+    }
+
+    res.status(201).json({
+      message: `Symptom analysis sent to ${triage.patient.firstName} ${triage.patient.lastName} and Dr. ${doctor.firstName} ${doctor.lastName}. Direct Care Chat is now open.`,
+      triage: { ...updatedTriage, parsedMeta: parsedNotes },
+      consultation,
+      dmChannelId,
+    });
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to refer patient to doctor', details: err.message });
   }

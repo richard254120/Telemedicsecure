@@ -7,7 +7,7 @@ import { gdprService } from '../services/gdpr.service';
 import { createChainedAuditEvent } from '../services/audit.service';
 import { getAccessiblePatientIds, canViewPatient } from '../services/panelAccess.service';
 import { notify } from '../services/notification.service';
-import { broadcastAdminOps } from '../socket';
+import { broadcastAdminOps, getIO } from '../socket';
 import { getWaitingRoomsSnapshot, forceCloseCallRoom } from '../socket/signaling';
 
 const router = Router();
@@ -131,9 +131,16 @@ router.get('/', async (req, res) => {
     where: whereClause,
     include: {
       patient: { select: { id: true, firstName: true, lastName: true, email: true } },
-      doctor: { select: { id: true, firstName: true, lastName: true, email: true } },
+      doctor: { select: { id: true, firstName: true, lastName: true, email: true, specialty: true } },
       clinicalFlags: true,
-      vitalSigns: { select: { id: true, createdAt: true } }
+      vitalSigns: { select: { id: true, createdAt: true } },
+      triageAssessments: {
+        orderBy: { createdAt: 'desc' },
+        take: 3,
+        include: {
+          officer: { select: { id: true, firstName: true, lastName: true, role: true } }
+        }
+      }
     },
     orderBy: { scheduledAt: 'desc' },
     take: 50
@@ -217,7 +224,7 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
   try {
     const user = (req as any).user;
     const patientId = user.role === Role.PATIENT ? user.id : req.body.patientId;
-    const { doctorId, scheduledAt, reason, symptoms, notes, payment, patientCounty, patientArea } = req.body;
+    const { doctorId, scheduledAt, reason, symptoms, notes, payment, patientCounty, patientArea, triageId } = req.body;
 
     if (!doctorId || !scheduledAt) {
       return res.status(400).json({ error: 'Doctor selection and scheduled appointment time are required' });
@@ -379,8 +386,21 @@ router.post('/book', requireRole([Role.PATIENT, Role.DOCTOR]), async (req, res) 
       consultationId: consultation.id
     });
 
+    // If booked from a nurse triage referral, link the triage assessment to this consultation.
+    if (triageId) {
+      await prisma.triageAssessment.updateMany({
+        where: { id: String(triageId), patientId, consultationId: null },
+        data: { consultationId: consultation.id },
+      });
+    }
+
     res.status(201).json({ ...consultation, invoice });
     broadcastAdminOps('booking.created', { consultationId: consultation.id });
+    const io = getIO();
+    if (io) {
+      io.to(`user-${doctorId}`).emit('triage-updated', { patientId, consultationId: consultation.id });
+      io.to(`user-${patientId}`).emit('triage-updated', { patientId, consultationId: consultation.id });
+    }
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to book consultation', details: err.message });
   }
@@ -515,10 +535,24 @@ router.post('/triage-request', requireRole([Role.PATIENT]), async (req, res) => 
       consultationId: null
     })));
 
+    const io = getIO();
+    if (io) {
+      const eventPayload = {
+        triageId: triage.id,
+        triageNumber: triage.triageNumber,
+        patientId,
+        status: triage.status,
+      };
+      notifyTargets.forEach((n) => io.to(`user-${n.id}`).emit('triage-updated', eventPayload));
+      io.to('role-NURSE').emit('triage-updated', eventPayload);
+      io.to('role-TRIAGE_OFFICER').emit('triage-updated', eventPayload);
+      io.to(`user-${patientId}`).emit('triage-updated', eventPayload);
+    }
+
     res.status(201).json({
       message: assignedNurse
-        ? `Your symptoms were sent to Nurse ${assignedNurse.firstName} ${assignedNurse.lastName} for triage. They will review and refer you to a doctor.`
-        : 'Your symptoms were sent to the nurse triage queue. A nurse will review and refer you to a doctor.',
+        ? `Your symptoms were sent to Nurse ${assignedNurse.firstName} ${assignedNurse.lastName} for analysis. They will send their clinical review back to you and the doctor you will see.`
+        : 'Your symptoms were sent to the nurse triage queue. A nurse will analyze them and send the report back to you and your assigned doctor.',
       triage
     });
   } catch (err: any) {
@@ -528,7 +562,7 @@ router.post('/triage-request', requireRole([Role.PATIENT]), async (req, res) => 
 
 // Licensed DOCTOR, ADMIN, RECEPTIONIST, or CARE_COORDINATOR can schedule clinical consultations
 router.post('/', requireRole([Role.DOCTOR, Role.ADMIN, Role.RECEPTIONIST, Role.CARE_COORDINATOR]), async (req, res) => {
-  const { patientId, scheduledAt, doctorId: reqDoctorId } = req.body;
+  const { patientId, scheduledAt, doctorId: reqDoctorId, triageId } = req.body;
   const user = (req as any).user;
   let doctorId = user.role === Role.DOCTOR ? user.id : reqDoctorId;
 
@@ -583,8 +617,15 @@ router.post('/', requireRole([Role.DOCTOR, Role.ADMIN, Role.RECEPTIONIST, Role.C
   }
 
   const consultation = await prisma.consultation.create({
-    data: { patientId, doctorId, scheduledAt: scheduledDate }
+    data: { patientId, doctorId, scheduledAt: scheduledDate, status: ConsultationStatus.CONFIRMED, confirmedAt: new Date() }
   });
+
+  if (triageId) {
+    await prisma.triageAssessment.updateMany({
+      where: { id: String(triageId), patientId, consultationId: null },
+      data: { consultationId: consultation.id },
+    });
+  }
 
   // Auto-create pre-consultation invoice (payment required before consultation)
   try {
@@ -612,6 +653,11 @@ router.post('/', requireRole([Role.DOCTOR, Role.ADMIN, Role.RECEPTIONIST, Role.C
 
   res.status(201).json(consultation);
   broadcastAdminOps('booking.created', { consultationId: consultation.id });
+  const io = getIO();
+  if (io) {
+    io.to(`user-${patientId}`).emit('triage-updated', { patientId, consultationId: consultation.id });
+    io.to(`user-${doctorId}`).emit('triage-updated', { patientId, consultationId: consultation.id });
+  }
 });
 
 router.put('/:id/notes', requireRole([Role.DOCTOR]), async (req, res) => {

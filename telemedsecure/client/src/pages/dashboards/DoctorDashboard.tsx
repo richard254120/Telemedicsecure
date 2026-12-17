@@ -107,6 +107,7 @@ export default function DoctorDashboard() {
   const [consultations, setConsultations] = useState<any[]>([]);
   const [prescriptions, setPrescriptions] = useState<any[]>([]);
   const [clinicalFlags, setClinicalFlags] = useState<any[]>([]);
+  const [triageReferrals, setTriageReferrals] = useState<any[]>([]);
   const [medicalRecords, setMedicalRecords] = useState<any[]>([]);
   const [labOrders, setLabOrders] = useState<any[]>([]);
   const [radiologyOrders, setRadiologyOrders] = useState<any[]>([]);
@@ -293,6 +294,7 @@ export default function DoctorDashboard() {
 
   // In-Dashboard Consultation Scheduling
   const [scheduleDateTime, setScheduleDateTime] = useState('');
+  const [scheduleTriageId, setScheduleTriageId] = useState<string | null>(null);
   const [scheduleSubmitting, setScheduleSubmitting] = useState(false);
 
   // In-Dashboard Clinical SOAP Notes State
@@ -387,6 +389,10 @@ export default function DoctorDashboard() {
     });
 
     socket.on('clinical-flag-added', () => {
+      fetchDoctorData(true);
+    });
+
+    socket.on('triage-updated', () => {
       fetchDoctorData(true);
     });
 
@@ -571,7 +577,8 @@ export default function DoctorDashboard() {
         apiGet<any[]>(getAuthHeaders, '/stations/radiology/studies', 'Failed to load radiology studies'),
         apiGet<any[]>(getAuthHeaders, '/access/shared-with-me', 'Failed to load shared grants'),
         apiGet<any[]>(getAuthHeaders, '/vital-signs/doctor/shared', 'Failed to load shared vitals'),
-        apiGet<{ items: any[]; unreadCount: number }>(getAuthHeaders, '/notifications?unread=true&limit=1', 'Failed to load notifications')
+        apiGet<{ items: any[]; unreadCount: number }>(getAuthHeaders, '/notifications?unread=true&limit=1', 'Failed to load notifications'),
+        apiGet<any[]>(getAuthHeaders, '/stations/triage/doctor-referrals', 'Failed to load nurse referrals').catch(() => [])
       ]);
 
       const unwrap = <T,>(idx: number, fallback: T): T =>
@@ -587,6 +594,7 @@ export default function DoctorDashboard() {
       const sharedRes = unwrap<any[]>(7, []);
       const sharedVitalsRes = unwrap<any[]>(8, []);
       const notifRes = unwrap<{ items: any[]; unreadCount: number }>(9, { items: [], unreadCount: 0 });
+      const triageRefRes = unwrap<any[]>(10, []);
 
       const coreLabels = ['Patients', 'Consultations', 'Prescriptions', 'Clinical Flags', 'Medical Records'];
       const failedCore = results
@@ -646,6 +654,7 @@ export default function DoctorDashboard() {
       setRadiologyOrders(Array.isArray(radRes) ? radRes : []);
       setSharedGrants(Array.isArray(sharedRes) ? sharedRes : []);
       setSharedVitals(Array.isArray(sharedVitalsRes) ? sharedVitalsRes : []);
+      setTriageReferrals(Array.isArray(triageRefRes) ? triageRefRes : []);
       setUnreadNotifCount(typeof notifRes?.unreadCount === 'number' ? notifRes.unreadCount : 0);
 
       // Auto-select first patient if none selected or currently selected is not in list
@@ -847,7 +856,8 @@ export default function DoctorDashboard() {
         headers,
         body: JSON.stringify({
           patientId: activePatient.id,
-          scheduledAt: new Date(scheduleDateTime).toISOString()
+          scheduledAt: new Date(scheduleDateTime).toISOString(),
+          ...(scheduleTriageId ? { triageId: scheduleTriageId } : {})
         })
       });
       const data = await res.json();
@@ -855,6 +865,7 @@ export default function DoctorDashboard() {
         setActionSuccess(`Consultation successfully scheduled with ${activePatient.firstName} ${activePatient.lastName}.`);
         setShowScheduleModal(false);
         setScheduleDateTime('');
+        setScheduleTriageId(null);
         fetchDoctorData();
         setTimeout(() => setActionSuccess(null), 4000);
       } else {
@@ -1497,6 +1508,109 @@ export default function DoctorDashboard() {
               <Button variant="ghost" icon={Stethoscope} onClick={() => setActiveTab('patient-hub')}>Open Patient Chart</Button>
             </div>
 
+            {/* Nurse Symptom Analyses & Patient Referrals */}
+            {triageReferrals.length > 0 && (
+              <Panel
+                title={`Nurse Symptom Analyses & Patient Referrals (${triageReferrals.length})`}
+                icon={HeartPulse}
+                description="Patients triaged by nursing staff and sent directly to you. Reach out immediately via Care Chat or Video Call."
+              >
+                <div className="grid gap-3">
+                  {triageReferrals.slice(0, 6).map((t) => {
+                    const meta = t.parsedMeta || {};
+                    const analysis = meta.analysis;
+                    const referral = meta.referral;
+                    const nurseName = analysis?.analyzedByName || (t.officer ? `${t.officer.firstName} ${t.officer.lastName}` : 'Triage Nurse');
+                    const pName = t.patient ? `${t.patient.firstName} ${t.patient.lastName}` : 'Referred Patient';
+                    const hasConsult = Boolean(t.consultation?.id);
+                    return (
+                      <div key={t.id} className="rounded-2xl border border-cyan-500/30 bg-slate-900/75 p-4 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
+                              t.esiScore <= 2 ? 'bg-red-500/20 text-red-300 border border-red-500/40' : 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                            }`}>
+                              ESI-{t.esiScore}
+                            </span>
+                            <span className="text-sm font-bold text-white">{pName}</span>
+                            <span className="font-mono text-[11px] text-slate-400">{t.triageNumber}</span>
+                          </div>
+                          <span className="text-[11px] text-slate-400">
+                            Analyzed by Nurse {nurseName} · {new Date(analysis?.analyzedAt || t.updatedAt).toLocaleString()}
+                          </span>
+                        </div>
+
+                        <div className="text-xs text-slate-300 space-y-1">
+                          <p><span className="text-slate-400 font-semibold">Chief Complaint:</span> <span className="text-white">{t.chiefComplaint}</span></p>
+                          {meta.symptoms && <p><span className="text-slate-400 font-semibold">Patient Symptoms:</span> {meta.symptoms}</p>}
+                          {(t.bloodPressure || t.heartRate || t.oxygenSat || t.temperature) && (
+                            <p className="font-mono text-[11px] text-cyan-300">
+                              Vitals: {t.bloodPressure ? `BP ${t.bloodPressure} ` : ''}{t.heartRate ? `HR ${t.heartRate}bpm ` : ''}{t.oxygenSat ? `SpO2 ${t.oxygenSat}% ` : ''}{t.temperature ? `Temp ${t.temperature}°C` : ''}
+                            </p>
+                          )}
+                          {analysis?.nurseAnalysis && (
+                            <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-slate-100">
+                              <span className="font-semibold text-emerald-300">Nurse Symptom Analysis: </span>
+                              {analysis.nurseAnalysis}
+                              {referral?.notes && referral.notes !== analysis.nurseAnalysis && (
+                                <p className="text-slate-300 mt-1 text-[11px]">
+                                  <span className="font-semibold text-slate-400">Handoff Notes: </span>{referral.notes}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800">
+                          <span className="text-[11px] text-slate-400">
+                            {hasConsult
+                              ? `Consultation (${t.consultation.status}): ${new Date(t.consultation.scheduledAt).toLocaleString()}`
+                              : 'Direct Chat Handoff — message patient or schedule/start call'}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              variant="primary"
+                              icon={MessageSquare}
+                              onClick={() => {
+                                if (t.patient?.id) setSelectedPatientId(t.patient.id);
+                                setShowChatDrawer(true);
+                              }}
+                            >
+                              Message Patient
+                            </Button>
+                            {hasConsult ? (
+                              <Button
+                                variant="secondary"
+                                icon={Video}
+                                onClick={() => {
+                                  if (t.patient?.id) setSelectedPatientId(t.patient.id);
+                                  navigate(`/call/${t.consultation.id}`);
+                                }}
+                              >
+                                Join Video Call
+                              </Button>
+                            ) : (
+                              <Button
+                                variant="secondary"
+                                icon={Calendar}
+                                onClick={() => {
+                                  if (t.patient?.id) setSelectedPatientId(t.patient.id);
+                                  setScheduleTriageId(t.id);
+                                  setShowScheduleModal(true);
+                                }}
+                              >
+                                Schedule Visit
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </Panel>
+            )}
+
             {/* Prioritised to-do queue */}
             <div className="grid lg:grid-cols-2 gap-4">
               <Panel title="Awaiting Your Decision" icon={ClipboardList} description="Patient booking requests that need accept or decline.">
@@ -1732,6 +1846,14 @@ export default function DoctorDashboard() {
                       <div className="flex flex-wrap items-center gap-2 p-3">
                         <button
                           type="button"
+                          onClick={() => setShowChatDrawer(true)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 px-3.5 py-2 text-xs font-semibold text-cyan-200 transition"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" />
+                          <span>Message Patient</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={handleStartConsultation}
                           className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-blue-500"
                         >
@@ -1749,6 +1871,29 @@ export default function DoctorDashboard() {
                         )}
                       </div>
                     </div>
+
+                    {(() => {
+                      const ptTriage = triageReferrals.find((t) => t.patientId === activePatient.id);
+                      const analysis = ptTriage?.parsedMeta?.analysis;
+                      if (!ptTriage) return null;
+                      return (
+                        <div className="rounded-2xl border border-cyan-500/30 bg-cyan-950/20 p-4 space-y-2 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-cyan-300 flex items-center gap-1.5">
+                              <HeartPulse className="w-4 h-4" />
+                              Nurse Symptom Analysis ({ptTriage.triageNumber} · ESI-{ptTriage.esiScore})
+                            </span>
+                            <span className="text-[11px] text-slate-400">
+                              By {analysis?.analyzedByName || 'Triage Nurse'}
+                            </span>
+                          </div>
+                          <p className="text-slate-200"><strong className="text-slate-400">Complaint:</strong> {ptTriage.chiefComplaint}{ptTriage.parsedMeta?.symptoms ? ` — ${ptTriage.parsedMeta.symptoms}` : ''}</p>
+                          {analysis?.nurseAnalysis && (
+                            <p className="text-emerald-200"><strong className="text-emerald-400">Nurse Analysis:</strong> {analysis.nurseAnalysis}</p>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Access gate, or the decrypted chart */}
                     {!isPatientRecordsUnlocked(activePatient.id) ? (
@@ -3528,6 +3673,11 @@ export default function DoctorDashboard() {
           if (n.patientId && !mergedPatients.some((p) => p.id === n.patientId)) {
             const parts = (n.patientName || 'Patient').split(' ');
             mergedPatients.push({ id: n.patientId, firstName: parts[0] || 'Patient', lastName: parts.slice(1).join(' ') || '' });
+          }
+        });
+        triageReferrals.forEach((t: any) => {
+          if (t.patient?.id && !mergedPatients.some((p) => p.id === t.patient.id)) {
+            mergedPatients.push({ id: t.patient.id, firstName: t.patient.firstName, lastName: t.patient.lastName });
           }
         });
         return (

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { API_BASE } from '../../config';
+import { API_BASE, WS_URL } from '../../config';
+import { io } from 'socket.io-client';
 import {
   HeartPulse,
   CheckCircle2,
@@ -15,7 +16,9 @@ import {
   ShieldAlert,
   X,
   Stethoscope,
-  TrendingUp
+  TrendingUp,
+  MessageSquare,
+  Send
 } from 'lucide-react';
 
 export default function TriageWorkbench() {
@@ -46,16 +49,39 @@ export default function TriageWorkbench() {
   const [oxygenSat, setOxygenSat] = useState('98.0');
   const [acuityNotes, setAcuityNotes] = useState('');
 
-  // Referral (nurse -> doctor) state
+  // Referral & symptom analysis (nurse -> patient + doctor) state
   const [doctors, setDoctors] = useState<any[]>([]);
   const [referTarget, setReferTarget] = useState<any | null>(null);
   const [referDoctorId, setReferDoctorId] = useState('');
   const [referWhen, setReferWhen] = useState('');
   const [referNotes, setReferNotes] = useState('');
+  const [referNurseAnalysis, setReferNurseAnalysis] = useState('');
+  const [referPatientGuidance, setReferPatientGuidance] = useState('');
+  const [referEsiScore, setReferEsiScore] = useState('3');
+  const [referHandoffMode, setReferHandoffMode] = useState<'SCHEDULE_CONFIRMED' | 'CHAT_FIRST'>('SCHEDULE_CONFIRMED');
+  const [referBp, setReferBp] = useState('');
+  const [referHr, setReferHr] = useState('');
+  const [referSpo2, setReferSpo2] = useState('');
+  const [referTemp, setReferTemp] = useState('');
+
+  const toLocalDateTimeInput = (d: Date) => {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
 
   useEffect(() => {
     fetchTriageData();
-  }, []);
+    const socket = io(WS_URL, { transports: ['websocket', 'polling'] });
+    socket.on('connect', () => {
+      if (user?.id) socket.emit('register-user', { userId: user.id, role: user.role });
+    });
+    socket.on('triage-updated', () => {
+      fetchTriageData();
+    });
+    return () => {
+      socket.disconnect();
+    };
+  }, [user?.id]);
 
   const fetchTriageData = async () => {
     setLoading(true);
@@ -138,15 +164,29 @@ export default function TriageWorkbench() {
   const handleReferToDoctor = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!referTarget) return;
-    if (!referDoctorId || !referWhen) {
-      setActionError('Please select a doctor and a valid future appointment time.');
+    if (!referDoctorId) {
+      setActionError('Please select the doctor who the patient will be seeing.');
       return;
     }
-    const when = new Date(referWhen);
-    if (Number.isNaN(when.getTime()) || when.getTime() < Date.now() - 60_000) {
-      setActionError('Cannot refer to a past date/time. Please select a valid future appointment time.');
+    if (!referNurseAnalysis.trim()) {
+      setActionError('Please provide your clinical symptom analysis before sending to the patient and doctor.');
       return;
     }
+
+    let scheduledIso: string | undefined;
+    if (referHandoffMode === 'SCHEDULE_CONFIRMED') {
+      if (!referWhen) {
+        setActionError('Please select a consultation date and time, or choose Direct Care Chat First.');
+        return;
+      }
+      const when = new Date(referWhen);
+      if (Number.isNaN(when.getTime()) || when.getTime() < Date.now() - 60_000) {
+        setActionError('Cannot refer to a past date/time. Please select a valid future appointment time.');
+        return;
+      }
+      scheduledIso = when.toISOString();
+    }
+
     setSubmitting(true);
     setActionError(null);
     try {
@@ -156,25 +196,30 @@ export default function TriageWorkbench() {
         headers,
         body: JSON.stringify({
           doctorId: referDoctorId,
-          scheduledAt: when.toISOString(),
-          notes: referNotes,
-          esiScore: referTarget.esiScore,
+          handoffMode: referHandoffMode,
+          scheduledAt: scheduledIso,
+          nurseAnalysis: referNurseAnalysis.trim(),
+          patientGuidance: referPatientGuidance.trim() || undefined,
+          notes: referNotes.trim() || undefined,
+          esiScore: Number(referEsiScore || referTarget.esiScore || 3),
           chiefComplaint: referTarget.chiefComplaint,
-          heartRate: referTarget.heartRate,
-          bloodPressure: referTarget.bloodPressure,
+          heartRate: referHr ? Number(referHr) : referTarget.heartRate,
+          bloodPressure: referBp || referTarget.bloodPressure,
           respiratoryRate: referTarget.respiratoryRate,
-          temperature: referTarget.temperature,
-          oxygenSat: referTarget.oxygenSat,
+          temperature: referTemp ? Number(referTemp) : referTarget.temperature,
+          oxygenSat: referSpo2 ? Number(referSpo2) : referTarget.oxygenSat,
         })
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to refer patient');
-      setActionSuccess(`Patient referred to doctor successfully. Appointment scheduled for ${when.toLocaleString()}.`);
+      if (!res.ok) throw new Error(data.error || 'Failed to send symptom analysis');
+      setActionSuccess(data.message || 'Symptom analysis sent to both patient and doctor. Direct Care Chat is now open.');
       setReferTarget(null);
       setReferNotes('');
+      setReferNurseAnalysis('');
+      setReferPatientGuidance('');
       setReferWhen('');
       fetchTriageData();
-      setTimeout(() => setActionSuccess(null), 5000);
+      setTimeout(() => setActionSuccess(null), 6000);
     } catch (err: any) {
       setActionError(err.message);
     } finally {
@@ -346,12 +391,33 @@ export default function TriageWorkbench() {
                       const symptoms = meta?.symptoms || '';
                       const notes = meta?.notes || '';
                       const preferredAt = meta?.preferredAt;
-                      if (!symptoms && !notes && !preferredAt) return null;
+                      const analysis = meta?.analysis;
+                      const referral = meta?.referral;
                       return (
-                        <div className="mt-2 space-y-1 text-[11px] text-slate-300">
+                        <div className="mt-2 space-y-1.5 text-[11px] text-slate-300">
+                          {item.status === 'WAITING' && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-bold">
+                              <Clock className="w-3 h-3" />
+                              Patient Symptoms Awaiting Nurse Analysis
+                            </span>
+                          )}
                           {symptoms && <p><span className="text-slate-500">Symptoms reported by patient:</span> <span className="text-white">{symptoms}</span></p>}
                           {notes && <p><span className="text-slate-500">Patient notes:</span> <span className="text-slate-200">{notes}</span></p>}
                           {preferredAt && <p><span className="text-slate-500">Preferred time:</span> <span className="text-cyan-300">{new Date(preferredAt).toLocaleString()}</span></p>}
+                          {analysis?.nurseAnalysis && (
+                            <div className="mt-2 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 space-y-1">
+                              <p className="text-emerald-300 font-semibold">Nurse Analysis ({analysis.analyzedByName || 'Nurse'}): <span className="font-normal text-slate-200">{analysis.nurseAnalysis}</span></p>
+                              {analysis.patientGuidance && (
+                                <p className="text-cyan-300 font-semibold">Sent to Patient: <span className="font-normal text-slate-300">{analysis.patientGuidance}</span></p>
+                              )}
+                              {referral?.doctorName && (
+                                <p className="text-blue-300 font-semibold">
+                                  Sent to {referral.doctorName} ({referral.doctorSpecialty || 'Physician'}) •{' '}
+                                  {referral.scheduledAt ? `Confirmed for ${new Date(referral.scheduledAt).toLocaleString()}` : 'Direct Care Chat Open'}
+                                </p>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })()}
@@ -395,16 +461,32 @@ export default function TriageWorkbench() {
                       <span>Fast-Track</span>
                     </span>
                   )}
-                  {!item.consultationId ? (
+                  {!item.consultationId && item.status === 'WAITING' ? (
                     <button
                       onClick={() => {
                         setReferTarget(item);
                         setReferNotes('');
-                        if (!referWhen) { const d = new Date(Date.now()+60*60*1000); d.setMinutes(0,0,0); setReferWhen(d.toISOString().slice(0,16)); }
+                        setReferNurseAnalysis('');
+                        setReferPatientGuidance('');
+                        setReferEsiScore(String(item.esiScore || 3));
+                        setReferBp(item.bloodPressure || '');
+                        setReferHr(item.heartRate ? String(item.heartRate) : '');
+                        setReferSpo2(item.oxygenSat ? String(item.oxygenSat) : '');
+                        setReferTemp(item.temperature ? String(item.temperature) : '');
+                        setReferHandoffMode('SCHEDULE_CONFIRMED');
+
+                        const meta = parseTriageNotes(item.acuityNotes);
+                        const prefDate = meta?.preferredAt ? new Date(meta.preferredAt) : null;
+                        if (prefDate && !Number.isNaN(prefDate.getTime()) && prefDate.getTime() > Date.now() + 60_000) {
+                          setReferWhen(toLocalDateTimeInput(prefDate));
+                        } else {
+                          const d = new Date(Date.now() + 30 * 60 * 1000);
+                          setReferWhen(toLocalDateTimeInput(d));
+                        }
+
                         // Preselect best-matching doctor by symptoms/specialty
                         const complaint = String(item?.chiefComplaint || '').toLowerCase();
-                        let symptoms = '';
-                        try { symptoms = String(JSON.parse(item?.acuityNotes || '{}').symptoms || '').toLowerCase(); } catch {}
+                        const symptoms = String(meta?.symptoms || '').toLowerCase();
                         const t = `${complaint} ${symptoms}`;
                         const score = (d: any) => {
                           const s = String(d.specialty || '').toLowerCase();
@@ -424,14 +506,15 @@ export default function TriageWorkbench() {
                         const best = [...doctors].sort((a:any,b:any)=>score(b)-score(a))[0];
                         if (best) setReferDoctorId(best.id);
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 text-xs font-bold flex items-center space-x-1.5 transition"
+                      className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-cyan-600 to-emerald-600 hover:from-cyan-500 hover:to-emerald-500 text-white text-xs font-bold flex items-center space-x-1.5 transition shadow-md shadow-cyan-600/20"
                     >
                       <Stethoscope className="w-3.5 h-3.5" />
-                      <span>Refer to Doctor</span>
+                      <span>Analyze & Send to Patient + Doctor</span>
                     </button>
                   ) : (
-                    <span className="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
-                      Referred to doctor
+                    <span className="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Analyzed & Sent to Patient + Doctor</span>
                     </span>
                   )}
                 </div>
@@ -441,25 +524,103 @@ export default function TriageWorkbench() {
         )}
       </div>
 
-      {/* Modal: Refer to Doctor */}
+      {/* Modal: Analyze Symptoms & Send to Patient + Doctor */}
       {referTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl p-6 space-y-4 text-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm overflow-y-auto">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl p-6 space-y-4 text-xs my-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <h3 className="text-base font-bold text-white flex items-center space-x-2">
-                <Stethoscope className="w-5 h-5 text-cyan-400" />
-                <span>Refer Patient to Doctor</span>
-              </h3>
+              <div>
+                <h3 className="text-base font-bold text-white flex items-center space-x-2">
+                  <Stethoscope className="w-5 h-5 text-cyan-400" />
+                  <span>Analyze Symptoms &amp; Send to Patient + Doctor</span>
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Your clinical analysis is sent back to the patient and to the attending doctor, and opens their 1-on-1 Care Chat immediately.
+                </p>
+              </div>
               <button onClick={() => setReferTarget(null)} className="text-slate-400 hover:text-white">✕</button>
             </div>
-            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 space-y-1">
-              <p><span className="text-slate-500">Patient:</span> <span className="text-white font-semibold">{referTarget.patient?.firstName} {referTarget.patient?.lastName}</span></p>
-              <p><span className="text-slate-500">Complaint:</span> {referTarget.chiefComplaint}</p>
-              <p><span className="text-slate-500">Reported vitals:</span> BP {referTarget.bloodPressure || 'N/A'}, HR {referTarget.heartRate ?? 'N/A'}, Temp {referTarget.temperature ?? 'N/A'}°C, SpO2 {referTarget.oxygenSat ?? 'N/A'}%</p>
-            </div>
-            <form onSubmit={handleReferToDoctor} className="space-y-3">
+
+            {(() => {
+              const meta = parseTriageNotes(referTarget.acuityNotes);
+              return (
+                <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 text-slate-300 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <p><span className="text-slate-500">Patient:</span> <span className="text-white font-bold">{referTarget.patient?.firstName} {referTarget.patient?.lastName}</span></p>
+                    <span className="font-mono text-[10px] text-rose-400">{referTarget.triageNumber}</span>
+                  </div>
+                  <p><span className="text-slate-500">Chief Complaint:</span> <span className="text-white font-medium">{referTarget.chiefComplaint}</span></p>
+                  {meta?.symptoms && <p><span className="text-slate-500">Reported Symptoms:</span> <span className="text-cyan-200">{meta.symptoms}</span></p>}
+                  {meta?.notes && <p><span className="text-slate-500">Patient Notes:</span> {meta.notes}</p>}
+                  {meta?.preferredAt && <p><span className="text-slate-500">Patient Preferred Time:</span> <span className="text-emerald-300">{new Date(meta.preferredAt).toLocaleString()}</span></p>}
+                </div>
+              );
+            })()}
+
+            <form onSubmit={handleReferToDoctor} className="space-y-3.5">
+              {/* Acuity & Confirmed Vitals */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="col-span-2 sm:col-span-1">
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">ESI Acuity *</label>
+                  <select
+                    value={referEsiScore}
+                    onChange={e => setReferEsiScore(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold focus:outline-none focus:border-cyan-500"
+                  >
+                    <option value="1">ESI 1 (Immediate)</option>
+                    <option value="2">ESI 2 (Emergent)</option>
+                    <option value="3">ESI 3 (Urgent)</option>
+                    <option value="4">ESI 4 (Less Urgent)</option>
+                    <option value="5">ESI 5 (Routine)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">BP (mmHg)</label>
+                  <input type="text" value={referBp} onChange={e => setReferBp(e.target.value)} placeholder="120/80" className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono focus:outline-none focus:border-cyan-500" />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">HR (bpm)</label>
+                  <input type="number" value={referHr} onChange={e => setReferHr(e.target.value)} placeholder="78" className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono focus:outline-none focus:border-cyan-500" />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">SpO2 (%)</label>
+                  <input type="number" step="0.1" value={referSpo2} onChange={e => setReferSpo2(e.target.value)} placeholder="98" className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono focus:outline-none focus:border-cyan-500" />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Temp (°C)</label>
+                  <input type="number" step="0.1" value={referTemp} onChange={e => setReferTemp(e.target.value)} placeholder="36.8" className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono focus:outline-none focus:border-cyan-500" />
+                </div>
+              </div>
+
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Assign Doctor * (recommended by symptoms/specialty)</label>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                  Nurse Symptom Analysis (Sent to BOTH Patient &amp; Doctor) *
+                </label>
+                <textarea
+                  required
+                  value={referNurseAnalysis}
+                  onChange={e => setReferNurseAnalysis(e.target.value)}
+                  rows={3}
+                  placeholder="Clinical analysis of the symptoms, suspected system/cause, vitals interpretation, and red-flag check..."
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-cyan-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                  Care Guidance Sent Back to Patient
+                </label>
+                <textarea
+                  value={referPatientGuidance}
+                  onChange={e => setReferPatientGuidance(e.target.value)}
+                  rows={2}
+                  placeholder="Plain-language next steps for the patient (e.g., rest, hydrate, warning signs to watch for before speaking with the doctor)..."
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Assign Doctor Who Patient Will See * (matched by symptoms)</label>
                 <select value={referDoctorId} onChange={e => setReferDoctorId(e.target.value)} required className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-cyan-500">
                   <option value="">Select a doctor...</option>
                   {(() => {
@@ -491,21 +652,65 @@ export default function TriageWorkbench() {
                       });
                   })()}
                 </select>
-                <p className="text-[10px] text-slate-500 mt-1">★ Recommended doctors are matched to the patient's symptoms/specialty.</p>
               </div>
+
+              {/* How Doctor & Patient Connect */}
+              <div className="p-3.5 rounded-2xl bg-slate-950/90 border border-cyan-500/30 space-y-2.5">
+                <label className="block text-[10px] font-bold text-cyan-300 uppercase tracking-wider">
+                  How Doctor &amp; Patient Should Connect
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReferHandoffMode('SCHEDULE_CONFIRMED')}
+                    className={`p-2.5 rounded-xl border text-left transition ${
+                      referHandoffMode === 'SCHEDULE_CONFIRMED'
+                        ? 'bg-cyan-500/15 border-cyan-400 text-white'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+                    }`}
+                  >
+                    <p className="font-bold text-xs">Confirm Consultation + Open Chat</p>
+                    <p className="text-[10px] opacity-80 mt-0.5">Locks in a confirmed video visit &amp; opens Care Chat (no re-booking needed)</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReferHandoffMode('CHAT_FIRST')}
+                    className={`p-2.5 rounded-xl border text-left transition ${
+                      referHandoffMode === 'CHAT_FIRST'
+                        ? 'bg-emerald-500/15 border-emerald-400 text-white'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+                    }`}
+                  >
+                    <p className="font-bold text-xs">Direct Care Chat First (Flexible)</p>
+                    <p className="text-[10px] opacity-80 mt-0.5">Opens Doctor–Patient chat now; doctor starts call or patient picks a slot later</p>
+                  </button>
+                </div>
+
+                {referHandoffMode === 'SCHEDULE_CONFIRMED' && (
+                  <div className="pt-1">
+                    <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Confirmed Consultation Date &amp; Time *</label>
+                    <input
+                      type="datetime-local"
+                      value={referWhen}
+                      min={toLocalDateTimeInput(new Date())}
+                      onChange={e => setReferWhen(e.target.value)}
+                      required
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                )}
+              </div>
+
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Appointment Date & Time *</label>
-                <input type="datetime-local" value={referWhen} min={new Date().toISOString().slice(0,16)} onChange={e => setReferWhen(e.target.value)} required className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-cyan-500" />
-                <p className="mt-1 text-[10px] text-slate-500">Past dates/times are not allowed.</p>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Extra Clinical Notes for Doctor (Optional)</label>
+                <textarea value={referNotes} onChange={e => setReferNotes(e.target.value)} rows={2} placeholder="Medication allergies, suggested labs/imaging, or priority notes for the physician..." className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-cyan-500" />
               </div>
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Referral / Nurse Notes</label>
-                <textarea value={referNotes} onChange={e => setReferNotes(e.target.value)} rows={3} placeholder="Confirm symptoms/vitals and any notes for the doctor..." className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-cyan-500" />
-              </div>
+
               <div className="pt-2 flex justify-end space-x-2">
                 <button type="button" onClick={() => setReferTarget(null)} className="px-4 py-2 rounded-xl border border-slate-700 text-slate-300 hover:bg-slate-800 transition font-semibold">Cancel</button>
-                <button type="submit" disabled={submitting} className="px-5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold transition disabled:opacity-60">
-                  {submitting ? 'Referring...' : 'Confirm & Refer to Doctor'}
+                <button type="submit" disabled={submitting} className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-600 to-emerald-600 hover:from-cyan-500 hover:to-emerald-500 text-white font-bold transition disabled:opacity-60 flex items-center gap-1.5">
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{submitting ? 'Sending Analysis...' : 'Send Analysis to Patient & Doctor'}</span>
                 </button>
               </div>
             </form>

@@ -51,10 +51,15 @@ export default function NurseDashboard() {
   const navigate = useNavigate();
   const { user, getAuthHeaders, logout } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<'vitals' | 'triage' | 'patients' | 'care-plans' | 'med-admin'>('vitals');
+  const [activeTab, setActiveTab] = useState<'vitals' | 'triage' | 'patients' | 'care-plans' | 'med-admin'>(() => {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t === 'vitals' || t === 'triage' || t === 'patients' || t === 'care-plans' || t === 'med-admin') return t;
+    return 'vitals';
+  });
   const [patients, setPatients] = useState<any[]>([]);
   const [consultations, setConsultations] = useState<any[]>([]);
   const [prescriptions, setPrescriptions] = useState<any[]>([]);
+  const [pendingTriageCount, setPendingTriageCount] = useState<number>(0);
   const [medAdminLogs, setMedAdminLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
@@ -119,6 +124,7 @@ export default function NurseDashboard() {
     socket.on('booking-notification', () => fetchNurseData());
     socket.on('consultation-call-alert', () => fetchNurseData());
     socket.on('notification', () => fetchNurseData());
+    socket.on('triage-updated', () => fetchNurseData());
 
     // Auto-sync incoming chat notifications every 4 seconds even when drawer is closed
     const syncChatNotifications = async () => {
@@ -147,15 +153,19 @@ export default function NurseDashboard() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [consData, ptsData, rxData, recentVitalsData] = await Promise.all([
+      const [consData, ptsData, rxData, recentVitalsData, triageQueueData] = await Promise.all([
         apiGet<any[]>(getAuthHeaders, '/consultations', 'Failed to load consultations'),
         apiGet<any[]>(getAuthHeaders, '/consultations/patients', 'Failed to load patients').catch(() => []),
         apiGet<any[]>(getAuthHeaders, '/prescriptions', 'Failed to load prescriptions').catch(() => []),
-        apiGet<any[]>(getAuthHeaders, '/vital-signs/nurse/recent', 'Failed to load recent vitals').catch(() => [])
+        apiGet<any[]>(getAuthHeaders, '/vital-signs/nurse/recent', 'Failed to load recent vitals').catch(() => []),
+        apiGet<any[]>(getAuthHeaders, '/stations/triage/queue', 'Failed to load triage queue').catch(() => [])
       ]);
 
       const consList = Array.isArray(consData) ? consData : [];
       setConsultations(consList);
+
+      const triageList = Array.isArray(triageQueueData) ? triageQueueData : [];
+      setPendingTriageCount(triageList.filter((t: any) => t.status === 'WAITING').length);
 
       const rxList = Array.isArray(rxData) ? rxData : [];
       setPrescriptions(rxList);
@@ -484,7 +494,7 @@ export default function NurseDashboard() {
   const nav = buildStationNav('NURSE', nurseTabs);
   const counts: Record<string, CountChip> = {
     vitals: { value: recentEntries.length, status: 'success' },
-    triage: { value: consultations.filter(c => c.status === 'SCHEDULED').length, status: 'success' },
+    triage: { value: pendingTriageCount, status: pendingTriageCount > 0 ? 'warning' : 'success' },
     'med-admin': { value: prescriptions.length, status: 'success' },
     'care-plans': { value: patients.length, status: 'success' },
     patients: { value: consultations.length || patients.length, status: 'success' },
@@ -557,6 +567,25 @@ export default function NurseDashboard() {
 
         {loadError && !loading && (
           <ErrorState message={loadError} onRetry={fetchNurseData} />
+        )}
+
+        {pendingTriageCount > 0 && activeTab !== 'triage' && (
+          <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/40 text-amber-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
+            <div className="flex items-center space-x-2.5">
+              <Activity className="w-5 h-5 text-amber-400 shrink-0 animate-pulse" />
+              <span>
+                <strong className="text-white">{pendingTriageCount} patient symptom submission{pendingTriageCount === 1 ? '' : 's'}</strong> awaiting your clinical analysis &amp; referral to a doctor.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('triage')}
+              className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs transition flex items-center gap-1.5 self-start sm:self-auto"
+            >
+              <span>Analyze Symptoms Now</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         )}
 
         {/* Tab 1: Vitals Entry */}
