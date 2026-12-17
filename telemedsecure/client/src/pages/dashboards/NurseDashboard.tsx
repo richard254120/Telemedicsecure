@@ -494,7 +494,7 @@ export default function NurseDashboard() {
   const nav = buildStationNav('NURSE', nurseTabs);
   const counts: Record<string, CountChip> = {
     vitals: { value: recentEntries.length, status: 'success' },
-    triage: { value: pendingTriageCount, status: pendingTriageCount > 0 ? 'warning' : 'success' },
+    triage: { value: pendingTriageCount, status: 'success' },
     'med-admin': { value: prescriptions.length, status: 'success' },
     'care-plans': { value: patients.length, status: 'success' },
     patients: { value: consultations.length || patients.length, status: 'success' },
